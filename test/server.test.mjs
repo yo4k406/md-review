@@ -6,6 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -44,6 +45,10 @@ function start(skill, dir, port) {
 
 const stop = (child) => new Promise((r) => { child.removeAllListeners('exit'); child.on('exit', r); child.kill(); });
 
+/** 強制終了したサーバはロックを片付けないので、こちらで消す（スキルと同じ場所・名前） */
+const lockOf = (root) =>
+  path.join(os.tmpdir(), `md-review-${crypto.createHash('sha1').update(root.toLowerCase()).digest('hex').slice(0, 10)}.lock`);
+
 async function snapshot(skill, dir, port) {
   const { child, base } = await start(skill, dir, port);
   try {
@@ -62,6 +67,7 @@ async function snapshot(skill, dir, port) {
     return snap;
   } finally {
     await stop(child);
+    fs.rmSync(lockOf(path.resolve(dir)), { force: true });
   }
 }
 

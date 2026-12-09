@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>md-review</title>
+<script>
+  // レビュー画面（iframe の中）から /?doc=... のリンクで来たときは、レビュー画面へ回す。
+  // 画面の JS はスキルと同じものを使っており、別ファイルへのリンクは /?doc= の形で出てくる。
+  if (window !== window.top) location.replace('/review.html' + location.search + location.hash);
+</script>
+<link rel="stylesheet" href="/shell.css">
+</head>
+<body>
+<header id="bar">
+  <span class="brand">md-review</span>
+  <span id="target" class="target"></span>
+  <span class="sp"></span>
+  <span id="bar-error" class="bar-error" hidden></span>
+  <button id="open-file" title="MD ファイルを開く（Ctrl+O）">ファイルを開く</button>
+  <button id="open-dir" title="フォルダを開く（Ctrl+Shift+O）">フォルダを開く</button>
+</header>
+
+<main id="start">
+  <div class="start-box">
+    <h1>md-review</h1>
+    <p>マークダウンを開いて、段落ごとに指摘を書き込めます。</p>
+    <div class="start-actions">
+      <button id="start-dir" class="primary">フォルダを開く</button>
+      <button id="start-file">MD ファイルを開く</button>
+    </div>
+    <p class="hint">ここにフォルダや MD ファイルをドロップしても開けます。</p>
+    <p id="start-error" class="error" hidden></p>
+  </div>
+</main>
+
+<div id="frames"></div>
+<div id="drop" hidden><div>ドロップして開く</div></div>
+
+<script type="module" src="/js/shell.js"></script>
+</body>
+</html>

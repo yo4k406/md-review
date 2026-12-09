@@ -4,6 +4,14 @@
   "type": "module",
   "scripts": {
     "test": "node --test --test-concurrency=1 test/*.test.mjs",
-    "sync-skill": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/sync-skill.ps1"
+    "sync-skill": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/sync-skill.ps1",
+    "build:front": "node scripts/build-front.mjs",
+    "dev": "node scripts/build-front.mjs && cd app && tauri dev",
+    "tauri": "cd app && tauri"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.0",
+    "marked": "18.0.9",
+    "mermaid": "11.17.2"
   }
 }

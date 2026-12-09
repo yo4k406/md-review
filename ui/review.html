@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>レビュー — {{TITLE}}</title>
+<style>{{CSS}}</style>
+</head>
+<body data-doc="{{DOC}}" data-mermaid="{{MERMAID}}">
+<header class="bar">
+  <div class="bar-l">
+    <strong id="cur">{{DOC}}</strong>
+    <span class="hint">段落に指摘：カーソルを合わせて ＋　｜　語句に指摘：文字を選択</span>
+  </div>
+  <div class="bar-r"><span id="counts"></span><button id="pdf-btn" type="button" title="本文だけを印刷画面に出す（送信先で「PDFに保存」）">PDF出力</button></div>
+</header>
+
+<main>
+  <nav id="nav">
+    <div class="nav-head">
+      <div class="nav-label">対象ディレクトリ</div>
+      <span id="nav-root" title="{{ROOT}}">{{ROOT}}</span>
+    </div>
+    <div id="doc-list"></div>
+    <div class="nav-split" id="nav-split" hidden title="ドラッグで高さを変える（ダブルクリックで自動）"></div>
+    <div id="outline" hidden>
+      <div class="nav-sub"><span class="ico ico-md"></span><span id="outline-doc"></span></div>
+      <div id="outline-list"></div>
+    </div>
+    <div class="nav-total" id="nav-total"></div>
+  </nav>
+
+  <article id="doc">
+{{BODY}}
+  </article>
+
+  <aside id="side">
+    <div class="tabs">
+      <button data-f="open" class="on">未対応</button>
+      <button data-f="applied">対応済</button>
+      <button data-f="wontfix">見送り</button>
+      <button data-f="all">すべて</button>
+    </div>
+    <div id="orphans" hidden>
+      <h3>紐づけが外れた指摘</h3>
+      <div id="orphan-list"></div>
+    </div>
+    <div id="list"></div>
+  </aside>
+</main>
+
+<div id="nav-resizer" title="ドラッグで幅を変える（ダブルクリックで既定に戻す）"></div>
+<button class="pane-handle" id="handle-nav"></button>
+<button class="pane-handle" id="handle-side"></button>
+
+<button id="sel-btn" hidden>💬 ここに指摘</button>
+
+<div id="lb" hidden role="dialog" aria-modal="true" aria-label="拡大表示">
+  <div class="lb-bar">
+    <span id="lb-title"></span>
+    <span class="lb-tools">
+      <button id="lb-out" type="button" title="縮小（− / ホイール下）">−</button>
+      <span id="lb-zoom">100%</span>
+      <button id="lb-in" type="button" title="拡大（＋ / ホイール上）">＋</button>
+      <button id="lb-fit" type="button" title="画面に合わせる（0）">全体</button>
+      <button id="lb-close" type="button" title="閉じる（Esc）">✕</button>
+    </span>
+  </div>
+  <div id="lb-stage" title="ドラッグで移動／ホイールで拡大縮小"><div id="lb-canvas"></div></div>
+</div>
+
+<div id="composer" hidden>
+  <div class="q" id="composer-quote" hidden></div>
+  <textarea id="composer-body" rows="3" placeholder="指摘を書く（Ctrl+Enter で保存）"></textarea>
+  <div class="composer-actions">
+    <button id="composer-save" class="primary">保存</button>
+    <button id="composer-cancel">やめる</button>
+  </div>
+</div>
+
+<script>{{JS}}</script>
+</body>
+</html>
