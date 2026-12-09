@@ -13,27 +13,36 @@
 <body>
 <header id="bar">
   <span class="brand">md-review</span>
-  <span id="target" class="target"></span>
+  <div id="tabs" role="tablist"></div>
+  <button id="new-tab" class="icon" title="新しいタブ（Ctrl+T）">＋</button>
   <span class="sp"></span>
   <span id="bar-error" class="bar-error" hidden></span>
+  <button id="open-parent" title="このファイルのフォルダを、新しいタブで開く" hidden>フォルダごと開く</button>
   <button id="open-file" title="MD ファイルを開く（Ctrl+O）">ファイルを開く</button>
   <button id="open-dir" title="フォルダを開く（Ctrl+Shift+O）">フォルダを開く</button>
 </header>
 
-<main id="start">
-  <div class="start-box">
-    <h1>md-review</h1>
-    <p>マークダウンを開いて、段落ごとに指摘を書き込めます。</p>
-    <div class="start-actions">
-      <button id="start-dir" class="primary">フォルダを開く</button>
-      <button id="start-file">MD ファイルを開く</button>
+<div id="stage">
+  <main id="start" hidden>
+    <div class="start-box">
+      <h1>md-review</h1>
+      <p>マークダウンを開いて、段落ごとに指摘を書き込めます。</p>
+      <div class="start-actions">
+        <button id="start-dir" class="primary">フォルダを開く</button>
+        <button id="start-file">MD ファイルを開く</button>
+      </div>
+      <p class="hint">ここにフォルダや MD ファイルをドロップしても開けます（複数可）。</p>
+      <p id="start-error" class="error" hidden></p>
+      <table class="keys">
+        <tr><td>Ctrl+O / Ctrl+Shift+O</td><td>ファイル / フォルダを新しいタブで開く</td></tr>
+        <tr><td>Ctrl+T</td><td>新しいタブ</td></tr>
+        <tr><td>Ctrl+W・中クリック</td><td>タブを閉じる</td></tr>
+        <tr><td>Ctrl+Tab / Ctrl+Shift+Tab</td><td>次 / 前のタブ</td></tr>
+        <tr><td>Ctrl+1〜9</td><td>n 番目のタブ（9 は最後）</td></tr>
+      </table>
     </div>
-    <p class="hint">ここにフォルダや MD ファイルをドロップしても開けます。</p>
-    <p id="start-error" class="error" hidden></p>
-  </div>
-</main>
-
-<div id="frames"></div>
+  </main>
+</div>
 <div id="drop" hidden><div>ドロップして開く</div></div>
 
 <script type="module" src="/js/shell.js"></script>

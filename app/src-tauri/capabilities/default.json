@@ -5,7 +5,10 @@
   "windows": ["main"],
   "permissions": [
     "core:default",
+    "core:window:allow-destroy",
+    "core:window:allow-set-title",
     "dialog:allow-open",
+    "dialog:allow-ask",
     "opener:allow-open-url"
   ]
 }

@@ -181,6 +181,8 @@ export class TabStore {
         total: cs.length,
       });
     }
+    // タブ名の横の未対応件数。レビュー画面は一覧を定期的に取りに来るので、そのついでに知らせる
+    this.onCount?.(out.reduce((a, d) => a + d.open, 0));
     return out;
   }
 

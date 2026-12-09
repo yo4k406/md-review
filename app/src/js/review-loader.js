@@ -23,6 +23,31 @@ window.fetch = async (input, init = {}) => {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json; charset=utf-8' } });
 };
 
+/* ---------- 保存領域をタブごとに分ける ----------
+ * 画面の JS は sessionStorage（書きかけ）と localStorage（パネル幅・ツリーの開閉）を使う。
+ * iframe はすべて同じオリジンなので、そのままだと全タブで共有され、
+ * 別フォルダの同じ名前のファイル（README.md など）で書きかけが混ざる。
+ *   sessionStorage … すべてのキーをタブごとに分ける（書きかけはタブを閉じたら捨てる）
+ *   localStorage   … ツリーの開閉だけフォルダごとに分ける。パネル幅などは全タブ共通のまま */
+function scoped(storage, prefixOf) {
+  return {
+    getItem: (k) => storage.getItem(prefixOf(k) + k),
+    setItem: (k, v) => storage.setItem(prefixOf(k) + k, String(v)),
+    removeItem: (k) => storage.removeItem(prefixOf(k) + k),
+    key: () => null,
+    clear: () => {},
+    get length() { return 0; },
+  };
+}
+const realSession = window.sessionStorage;
+const realLocal = window.localStorage;
+const rootKey = `root:${store.root.toLowerCase()}:`;
+Object.defineProperty(window, 'sessionStorage', { value: scoped(realSession, () => `t${tab}:`), configurable: true });
+Object.defineProperty(window, 'localStorage', {
+  value: scoped(realLocal, (k) => (k === 'mdreview.openDirs' ? rootKey : '')),
+  configurable: true,
+});
+
 /* ---------- ページの組み立て ---------- */
 const params = new URLSearchParams(location.search);
 const all = await store.listDocs();
@@ -43,7 +68,16 @@ document.close();
 /* ---------- 外へのリンク ----------
  * スキルではブラウザの別タブで開いていたもの（外部 URL・画像）を、既定のブラウザ／アプリで開く。
  * WebView の中で開くとレビュー画面が置き換わり、書きかけを失う。 */
-// document.open() は document と window のリスナーを消すので、書き込みの後に付ける
+// document.open() は document と window のリスナーを消すので、以下は書き込みの後に付ける
+
+/* タブ操作のキー（Ctrl+W / Ctrl+Tab など）。フォーカスが iframe にあるとシェルに届かないので回す */
+document.addEventListener('keydown', (e) => {
+  if (parentMdr.shortcut(e)) {
+    e.preventDefault();
+    e.stopPropagation();
+  }
+}, true);
+
 document.addEventListener('click', (e) => {
   const a = e.target.closest?.('a[target="_blank"]');
   if (!a) return;

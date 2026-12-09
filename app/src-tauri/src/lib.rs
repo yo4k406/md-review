@@ -36,7 +36,7 @@ struct Target {
 struct AppState {
     targets: Mutex<HashMap<String, Target>>,
     next: AtomicU32,
-    initial: Mutex<Option<String>>,
+    initial: Mutex<Vec<String>>,
     write: Mutex<()>, // 指摘ファイルの書き込みはアプリ全体で1本ずつ（親子フォルダのタブが同じ JSON を書いても壊さない）
 }
 
@@ -153,6 +153,16 @@ fn close_target(state: State<AppState>, tab: String) {
     }
 }
 
+/// すべてのタブを閉じる。シェルの起動時に呼ぶ（画面が読み直されたとき、前の画面のタブの監視とロックを残さない）
+#[tauri::command]
+fn close_all(state: State<AppState>) {
+    let mut t = state.targets.lock().unwrap();
+    for gone in t.values() {
+        lock::release(&gone.lock);
+    }
+    t.clear();
+}
+
 #[tauri::command]
 fn list_md(state: State<AppState>, tab: String) -> Result<Vec<String>, String> {
     let (root, kind, doc) = state.target(&tab)?;
@@ -237,10 +247,23 @@ fn open_media(app: AppHandle, state: State<AppState>, tab: String, rel: String) 
     app.opener().open_path(p.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
 }
 
-/// 起動時の引数（exe にドロップされた MD やフォルダ）。1回だけ返す
+/// 起動時の引数（exe にドロップされた MD やフォルダ。複数可）。1回だけ返す
 #[tauri::command]
-fn initial_target(state: State<AppState>) -> Option<String> {
-    state.initial.lock().unwrap().take()
+fn initial_targets(state: State<AppState>) -> Vec<String> {
+    std::mem::take(&mut *state.initial.lock().unwrap())
+}
+
+/// 引数のうち、開く対象（フラグ以外）を絶対パスにして返す。相対パスは cwd 基準
+fn targets_from_args(args: &[String], cwd: &Path) -> Vec<String> {
+    args.iter()
+        .skip(1) // exe 自身
+        .filter(|a| !a.starts_with('-'))
+        .map(|a| {
+            let p = PathBuf::from(a);
+            let abs = if p.is_absolute() { p } else { cwd.join(p) };
+            abs.to_string_lossy().into_owned()
+        })
+        .collect()
 }
 
 /* ---------- 監視 ---------- */
@@ -341,9 +364,23 @@ fn serve_media(app: &AppHandle, uri: &str) -> tauri::http::Response<Cow<'static,
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let state = AppState::default();
-    *state.initial.lock().unwrap() = std::env::args().nth(1);
+    let args: Vec<String> = std::env::args().collect();
+    let cwd = std::env::current_dir().unwrap_or_default();
+    *state.initial.lock().unwrap() = targets_from_args(&args, &cwd);
 
     let app = tauri::Builder::default()
+        // 多重起動しない。2つ目の起動で渡された対象は、起動中のウィンドウに新しいタブで開かせる。
+        // （最初に登録すること。2つ目のプロセスはここで終わる）
+        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+            let paths = targets_from_args(&args, Path::new(&cwd));
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.set_focus();
+            }
+            if !paths.is_empty() {
+                let _ = app.emit("open-request", paths);
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(state)
@@ -351,13 +388,14 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             open_target,
             close_target,
+            close_all,
             list_md,
             read_md,
             read_comments,
             write_comments,
             stat_docs,
             open_media,
-            initial_target
+            initial_targets
         ])
         .build(tauri::generate_context!())
         .expect("起動に失敗しました");
