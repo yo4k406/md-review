@@ -1,0 +1,9 @@
+{
+  "name": "md-review-desktop",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test --test-concurrency=1 test/*.test.mjs",
+    "sync-skill": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/sync-skill.ps1"
+  }
+}

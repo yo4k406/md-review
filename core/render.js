@@ -1,0 +1,131 @@
+/**
+ * ブロックを HTML に描く処理（見出し id・画像パス・リンクの書き換え）。
+ * スキル（Node のサーバ）とデスクトップ版（WebView2）の両方で使う。Node の API には依存しない。
+ *
+ * 環境ごとに違うのは URL の作り方だけなので、そこは呼び出し側から関数で受け取る。
+ *   mediaUrl(rel)       … root からの相対パスの画像を指す URL（スキル: /media/...）
+ *   docUrl(rel, hash)   … 別の MD を開く URL（スキル: /?doc=...#hash）。hash は '#...' か ''
+ */
+import { join, dirname } from './posix-path.js';
+
+export const IMG_EXT = /\.(png|jpe?g|gif|svg|webp|avif|bmp|ico)$/i;
+
+export const esc = (s) =>
+  String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+/** root からの相対パスを、パス区切りを残して URL エンコードする */
+export const encodePath = (rel) => rel.split('/').map(encodeURIComponent).join('/');
+
+const dirOf = (rel) => (dirname(rel) === '.' ? '' : dirname(rel));
+
+/* ---------- 見出しの id ----------
+ * marked 18 は見出しに id を振らない。MD に書かれた `#見出し` リンクを効かせるため、
+ * GitHub と同じ作り方（小文字化・記号落とし・空白をハイフン）で自分で振る。
+ * ハイフンとアンダースコアだけは記号でも残す（GitHub がそうしている）。 */
+export function slugify(text) {
+  return String(text)
+    .replace(/<[^>]*>/g, '') // `code` などのタグは中身だけ見る
+    .replace(/&(?:amp|lt|gt|quot|#39);/g, ' ')
+    .trim()
+    .toLowerCase()
+    .replace(/[\p{P}\p{S}]/gu, (c) => (c === '-' || c === '_' ? c : ''))
+    .replace(/\s+/g, '-');
+}
+
+/** 見出しに id を振る。同じ文字列が複数あれば GitHub と同じく連番を足す。
+ *  marked.parse はブロック単位で呼ぶので、seen と ids はファイル全体で持ち回す。 */
+export function addHeadingIds(html, seen, ids) {
+  return html.replace(/<h([1-6])>([\s\S]*?)<\/h\1>/g, (m, lv, inner) => {
+    const base = slugify(inner);
+    if (!base) return m;
+    const n = seen.get(base) || 0;
+    seen.set(base, n + 1);
+    const id = n ? `${base}-${n}` : base;
+    ids.add(id);
+    return `<h${lv} id="${esc(id)}">${inner}</h${lv}>`;
+  });
+}
+
+/* ---------- 画像 ----------
+ * MD に書かれた相対パスは MD の位置を基準に解決し、mediaUrl で配信先の URL に書き換える。 */
+export function rewriteImages(html, rel, mediaUrl) {
+  const dir = dirOf(rel);
+  return html.replace(/(<img\b[^>]*?\bsrc=)(["'])(.*?)\2/gi, (m, head, quote, src) => {
+    // 絶対URL・data:・ルート指定・アンカーはそのまま通す
+    if (/^(?:[a-z][a-z0-9+.-]*:|\/\/|\/|#)/i.test(src)) return m;
+    let decoded;
+    try { decoded = decodeURI(src.split(/[?#]/)[0]); } catch { return m; }
+    const joined = join(dir, decoded);
+    if (joined.startsWith('..')) return m; // 対象フォルダの外は触らない
+    return head + quote + mediaUrl(joined) + quote;
+  });
+}
+
+/* ---------- リンク ----------
+ * 素通しすると別ファイルへのリンクが画面の外に落ちる。押せないものは押せない見た目にして、
+ * なぜ飛べないのかを title に書く（黙って 404 に落とすより始末がいい）。
+ * ids は見出しに振り終えた id の一覧。全ブロックそろってから呼ぶこと。 */
+export function rewriteAnchors(html, rel, known, ids, { mediaUrl, docUrl }) {
+  const dir = dirOf(rel);
+  const decode = (s) => { try { return decodeURIComponent(s); } catch { return s; } };
+  return html.replace(/<a\b([^>]*)>/gi, (tag, attrs) => {
+    const hm = attrs.match(/\bhref\s*=\s*(["'])(.*?)\1/i);
+    if (!hm) return tag;
+    const raw = hm[2].replace(/&amp;/g, '&');
+    const rest = attrs.replace(hm[0], '').trim();
+    const keep = rest ? ' ' + rest : '';
+    const dead = (why) => `<a class="lnk-dead" aria-disabled="true" title="${esc(why)}"${keep}>`;
+
+    // 外部リンクは別タブへ。同じタブで開くとレビュー画面（と書きかけ）を失う
+    if (/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(raw)) {
+      return `<a href="${esc(raw)}" target="_blank" rel="noopener noreferrer"${keep}>`;
+    }
+    // ページ内アンカー。飛べる先があるかここで確かめられる
+    if (raw.startsWith('#')) {
+      if (!ids.has(decode(raw.slice(1)))) return dead(`見出しが見つかりません: ${decode(raw)}`);
+      return `<a href="${esc(raw)}" data-anchor="1"${keep}>`;
+    }
+    if (raw.startsWith('/')) return dead(`この画面では開けません: ${raw}`);
+
+    const cut = raw.indexOf('#');
+    const hash = cut >= 0 ? raw.slice(cut) : '';
+    const head = cut >= 0 ? raw.slice(0, cut) : raw;
+    if (!head) return tag;
+    let decoded;
+    try { decoded = decodeURI(head); } catch { return dead(`パスを解釈できません: ${raw}`); }
+    const joined = join(dir, decoded);
+    if (joined.startsWith('..')) return dead(`レビュー対象の外: ${decoded}`);
+
+    if (/\.md$/i.test(joined)) {
+      if (!known.has(joined)) return dead(`見つかりません: ${joined}`);
+      // 相手側の見出しはここでは確かめない。無ければ開いた先で動かないだけ
+      return `<a href="${esc(docUrl(joined, hash))}"${keep}>`;
+    }
+    // 画像は配信しているので、リンクからも開ける
+    if (IMG_EXT.test(joined)) {
+      return `<a href="${mediaUrl(joined)}" target="_blank" rel="noopener noreferrer"${keep}>`;
+    }
+    return dead(`この画面では開けません（MD と画像だけ）: ${joined}`);
+  });
+}
+
+/**
+ * ファイル1つ分の本文 HTML を作る。
+ * @param blocks  splitBlocks の結果
+ * @param rel     root からの相対パス（'/' 区切り）
+ * @param opts    { marked, known: Set<rel>, mediaUrl, docUrl }
+ */
+export function renderBody(blocks, rel, { marked, known, mediaUrl, docUrl }) {
+  const seen = new Map();
+  const ids = new Set();
+  // まず全ブロックを描いて見出しの id をそろえる。リンクの検査はそのあと（先にやると
+  // 自分より下にある見出しを「無い」と判定してしまう）
+  const parts = blocks.map((b) => addHeadingIds(rewriteImages(marked.parse(b.raw), rel, mediaUrl), seen, ids));
+  return parts
+    .map((html, i) => `<section class="blk" data-idx="${i}" data-type="${blocks[i].type}">
+  <div class="blk-body">${rewriteAnchors(html, rel, known, ids, { mediaUrl, docUrl })}</div>
+  <button class="blk-add" title="この段落に指摘を書く">＋</button>
+  <span class="blk-badge" hidden></span>
+</section>`)
+    .join('\n');
+}

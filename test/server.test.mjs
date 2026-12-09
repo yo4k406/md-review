@@ -1,0 +1,78 @@
+// 旧版と新版のスキルのサーバを順に立て、同じフォルダに対する応答（HTML と API）が完全に一致することを確かめる。
+//
+// ※ サーバは MD を開いた時点で、紐づけ直したアンカーを comments.json に書き戻す（GET でも書く）。
+//    元のフォルダを直接開くとユーザーの指摘ファイルが書き換わるので、必ず一時フォルダへコピーしてから開く。
+//    旧版・新版それぞれに、元から取った別のコピーを渡す（片方の書き戻しがもう片方の入力にならないように）。
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { OLD_SKILL, NEW_SKILL, targetDirs, hasOld } from './helpers.mjs';
+
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'mdr-test-'));
+process.on('exit', () => fs.rmSync(TMP, { recursive: true, force: true }));
+
+/** dir を一時フォルダへ複製する。フォルダ名は元と同じにする（応答に root 名が出るため） */
+function copyOf(dir, tag) {
+  const dst = path.join(TMP, tag, path.basename(dir));
+  fs.cpSync(dir, dst, {
+    recursive: true,
+    filter: (src) => !/[\\/](node_modules|\.git)([\\/]|$)/.test(src),
+  });
+  return dst;
+}
+
+/** 応答に出るコピー先の絶対パスを、元のパスに戻して比べる */
+const unroot = (s, from) => s.split(from).join('<ROOT>').split(JSON.stringify(from).slice(1, -1)).join('<ROOT>');
+
+function start(skill, dir, port) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [path.join(skill, 'scripts', 'review.js'), dir, String(port)], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '', err = '';
+    const timer = setTimeout(() => { child.kill(); reject(new Error(`起動しません: ${err || out}`)); }, 15000);
+    child.stdout.on('data', (d) => {
+      out += d;
+      const m = out.match(/http:\/\/localhost:(\d+)/);
+      if (m) { clearTimeout(timer); resolve({ child, base: `http://localhost:${m[1]}` }); }
+    });
+    child.stderr.on('data', (d) => (err += d));
+    child.on('exit', (code) => { clearTimeout(timer); reject(new Error(`終了しました (${code}): ${err || out}`)); });
+  });
+}
+
+const stop = (child) => new Promise((r) => { child.removeAllListeners('exit'); child.on('exit', r); child.kill(); });
+
+async function snapshot(skill, dir, port) {
+  const { child, base } = await start(skill, dir, port);
+  try {
+    const get = async (p) => {
+      const r = await fetch(base + p);
+      return unroot(`${r.status}\n${await r.text()}`, dir);
+    };
+    const snap = { '/api/docs': await get('/api/docs') };
+    const { docs } = JSON.parse(snap['/api/docs'].split('\n').slice(1).join('\n'));
+    for (const d of docs) {
+      const q = `?doc=${encodeURIComponent(d.rel)}`;
+      snap[`/${q}`] = await get(`/${q}`);
+      snap[`/api/state${q}`] = await get(`/api/state${q}`);
+    }
+    snap['/'] = await get('/');
+    return snap;
+  } finally {
+    await stop(child);
+  }
+}
+
+for (const [i, dir] of targetDirs().entries()) {
+  test(`server: ${dir}`, { skip: !hasOld() && '旧版が見つかりません', timeout: 120000 }, async () => {
+    const a = await snapshot(OLD_SKILL, copyOf(dir, `old-${i}`), 5310 + i * 2);
+    const b = await snapshot(NEW_SKILL, copyOf(dir, `new-${i}`), 5410 + i * 2);
+    assert.deepEqual(Object.keys(b), Object.keys(a));
+    // 書き戻しの時刻（updated）だけは実行ごとに違うので落とす
+    const strip = (s) => s.replace(/"updated":"[^"]*"/g, '"updated":"*"');
+    for (const k of Object.keys(a)) assert.equal(strip(b[k]), strip(a[k]), `応答が違います: ${k}`);
+    console.log(`  ${Object.keys(a).length} responses identical`);
+  });
+}
