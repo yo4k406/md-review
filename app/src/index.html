@@ -20,7 +20,23 @@
   <button id="open-parent" title="このファイルのフォルダを、新しいタブで開く" hidden>フォルダごと開く</button>
   <button id="open-file" title="MD ファイルを開く（Ctrl+O）">ファイルを開く</button>
   <button id="open-dir" title="フォルダを開く（Ctrl+Shift+O）">フォルダを開く</button>
+  <button id="open-settings" class="icon" title="設定">⚙</button>
 </header>
+
+<dialog id="settings">
+  <form method="dialog">
+    <h2>設定</h2>
+    <label class="row"><input type="checkbox" id="set-restore"> 起動時に、前回開いていたタブを戻す</label>
+    <p class="note">MD やフォルダを指定して起動したとき（ダブルクリック・ドロップ）は、戻さずにそれだけを開きます。</p>
+    <h3>最近使ったもの</h3>
+    <div class="row"><span id="set-recent-count"></span><button type="button" id="set-recent-clear">消去</button></div>
+    <h3>データの置き場所</h3>
+    <p class="path" id="set-data-dir"></p>
+    <p class="note" id="set-data-note"></p>
+    <div class="row"><button type="button" id="set-data-open">フォルダを開く</button></div>
+    <div class="actions"><button class="primary" value="close">閉じる</button></div>
+  </form>
+</dialog>
 
 <div id="stage">
   <main id="start" hidden>
@@ -33,6 +49,10 @@
       </div>
       <p class="hint">ここにフォルダや MD ファイルをドロップしても開けます（複数可）。</p>
       <p id="start-error" class="error" hidden></p>
+      <section id="recent" hidden>
+        <h2>最近使ったもの</h2>
+        <ul id="recent-list"></ul>
+      </section>
       <table class="keys">
         <tr><td>Ctrl+O / Ctrl+Shift+O</td><td>ファイル / フォルダを新しいタブで開く</td></tr>
         <tr><td>Ctrl+T</td><td>新しいタブ</td></tr>
@@ -40,6 +60,7 @@
         <tr><td>Ctrl+Tab / Ctrl+Shift+Tab</td><td>次 / 前のタブ</td></tr>
         <tr><td>Ctrl+1〜9</td><td>n 番目のタブ（9 は最後）</td></tr>
       </table>
+      <p id="data-note" class="data-note" hidden></p>
     </div>
   </main>
 </div>

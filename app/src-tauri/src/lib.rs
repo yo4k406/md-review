@@ -2,6 +2,7 @@
 //! 受け持つのはファイルまわりだけ（走査・読み書き・監視・ロック・画像配信・外部で開く）。
 //! ブロック分割・指摘の紐づけ・描画は画面側の JS（core/）が行う。スキルと実装を1本にするため。
 
+mod data;
 mod files;
 mod lock;
 
@@ -192,6 +193,27 @@ fn read_comments(state: State<AppState>, tab: String, rel: String) -> Result<Opt
 }
 
 #[derive(Serialize)]
+struct CommentsOf {
+    rel: String,
+    text: String,
+    mtime: f64,
+}
+
+/// 複数の MD の指摘ファイルを1回で読む。あるものだけを返す（ツリーの件数表示用。
+/// 1件ずつ呼ぶと、1000 ファイルのフォルダでは一覧を取るたびに 1000 回の呼び出しになる）
+#[tauri::command]
+fn read_comments_many(state: State<AppState>, tab: String, rels: Vec<String>) -> Result<Vec<CommentsOf>, String> {
+    let mut out = Vec::new();
+    for rel in rels {
+        let p = files::json_path_for(&state.md(&tab, &rel)?);
+        if let Ok(bytes) = std::fs::read(&p) {
+            out.push(CommentsOf { text: String::from_utf8_lossy(&bytes).into_owned(), mtime: files::mtime(&p).unwrap_or(0.0), rel });
+        }
+    }
+    Ok(out)
+}
+
+#[derive(Serialize)]
 struct Written {
     ok: bool,   // false = expect と今の更新時刻が違った（外部で書き換えられていた）ので書いていない
     mtime: f64, // ok なら書いた後の、そうでなければ今の更新時刻（無ければ 0）
@@ -245,6 +267,50 @@ fn open_media(app: AppHandle, state: State<AppState>, tab: String, rel: String) 
         return Err(format!("開けません: {rel}"));
     }
     app.opener().open_path(p.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
+}
+
+/* ---------- 設定 ----------
+ * 中身の形は画面側（shell.js）が決める。Rust はファイルとして読み書きするだけ */
+
+struct Settings {
+    dir: data::DataDir,
+    lock: Mutex<()>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SettingsFile {
+    text: Option<String>,
+    data_dir: String,
+    fallback: bool,
+}
+
+#[tauri::command]
+fn get_settings(s: State<Settings>) -> SettingsFile {
+    let _l = s.lock.lock().unwrap();
+    SettingsFile {
+        text: std::fs::read_to_string(s.dir.path.join("settings.json")).ok(),
+        data_dir: s.dir.path.to_string_lossy().into_owned(),
+        fallback: s.dir.fallback,
+    }
+}
+
+#[tauri::command]
+fn set_settings(s: State<Settings>, text: String) -> Result<(), String> {
+    let _l = s.lock.lock().unwrap();
+    files::write_atomic(&s.dir.path.join("settings.json"), &text)
+}
+
+/// データフォルダをエクスプローラーで開く（設定画面から）
+#[tauri::command]
+fn open_data_dir(app: AppHandle, s: State<Settings>) -> Result<(), String> {
+    app.opener().open_path(s.dir.path.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
+}
+
+/// 対象がまだあるか（最近使ったもののうち、消えたものをグレーにするため）
+#[tauri::command]
+fn exists(paths: Vec<String>) -> Vec<bool> {
+    paths.iter().map(|p| Path::new(p).exists()).collect()
 }
 
 /// 起動時の引数（exe にドロップされた MD やフォルダ。複数可）。1回だけ返す
@@ -361,9 +427,45 @@ fn serve_media(app: &AppHandle, uri: &str) -> tauri::http::Response<Cow<'static,
 
 /* ---------- 起動 ---------- */
 
+/// WebView2 の起動引数。指定すると wry の既定（右クリックのミニメニュー・SmartScreen を切る）が
+/// 置き換わるので、それも含める。
+///   --disable-gpu     メモリが約100MB減る（描くのは文章と SVG だけなので影響は小さい）
+///   --in-process-gpu  GPU 用のプロセスを本体のプロセスにまとめる。さらに約10MB減る
+const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-gpu --in-process-gpu";
+
+const WEBVIEW2_URL: &str = "https://developer.microsoft.com/microsoft-edge/webview2/";
+
+/// 起動できないときの案内。webview2 なら OK で配布ページを開く
+#[cfg(windows)]
+fn fatal(text: &str, webview2: bool) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, IDOK, MB_ICONERROR, MB_OK, MB_OKCANCEL};
+    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    let (text, title) = (wide(text), wide("md-review"));
+    let flags = if webview2 { MB_OKCANCEL } else { MB_OK } | MB_ICONERROR;
+    let r = unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), flags) };
+    if webview2 && r == IDOK {
+        let _ = tauri_plugin_opener::open_url(WEBVIEW2_URL, None::<&str>);
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // WebView2 ランタイムがなければ、ここで日本語の案内を出して終わる
+    // （調べずに進むと、Tauri が英語のメッセージを出したうえで起動に失敗する）
+    #[cfg(windows)]
+    if wry::webview_version().is_err() {
+        fatal(
+            "Microsoft Edge WebView2 ランタイムが見つからないため、起動できません。\n\n\
+             OK を押すと配布ページを開きます。「Evergreen Bootstrapper」を入れてから、もう一度起動してください。\n\
+             （Windows 11 には最初から入っています）",
+            true,
+        );
+        std::process::exit(1);
+    }
+
     let state = AppState::default();
+    let data_dir = data::locate();
+    let webview_dir = data_dir.path.join("webview");
     let args: Vec<String> = std::env::args().collect();
     let cwd = std::env::current_dir().unwrap_or_default();
     *state.initial.lock().unwrap() = targets_from_args(&args, &cwd);
@@ -384,6 +486,23 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(state)
+        .manage(Settings { dir: data_dir, lock: Mutex::new(()) })
+        // ウィンドウは設定ファイルではなくここで作る。WebView2 のデータの置き場所と起動引数を指定するため
+        .setup(move |app| {
+            let built = tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::default())
+                .title("md-review")
+                .inner_size(1400.0, 900.0)
+                .min_inner_size(720.0, 480.0)
+                .data_directory(webview_dir.clone())
+                .additional_browser_args(BROWSER_ARGS)
+                .build();
+            if let Err(e) = built {
+                #[cfg(windows)]
+                fatal(&format!("画面を作れませんでした。\n\n（詳細: {e}）"), false);
+                std::process::exit(1);
+            }
+            Ok(())
+        })
         .register_uri_scheme_protocol("mdr", |ctx, req| serve_media(ctx.app_handle(), &req.uri().to_string()))
         .invoke_handler(tauri::generate_handler![
             open_target,
@@ -392,10 +511,15 @@ pub fn run() {
             list_md,
             read_md,
             read_comments,
+            read_comments_many,
             write_comments,
             stat_docs,
             open_media,
-            initial_targets
+            initial_targets,
+            get_settings,
+            set_settings,
+            open_data_dir,
+            exists
         ])
         .build(tauri::generate_context!())
         .expect("起動に失敗しました");

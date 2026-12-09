@@ -28,7 +28,7 @@ window.fetch = async (input, init = {}) => {
  * iframe はすべて同じオリジンなので、そのままだと全タブで共有され、
  * 別フォルダの同じ名前のファイル（README.md など）で書きかけが混ざる。
  *   sessionStorage … すべてのキーをタブごとに分ける（書きかけはタブを閉じたら捨てる）
- *   localStorage   … ツリーの開閉だけフォルダごとに分ける。パネル幅などは全タブ共通のまま */
+ *   localStorage   … 設定ファイル（settings.js）に振り向ける。ツリーの開閉はフォルダごと、パネル幅などは全タブ共通 */
 function scoped(storage, prefixOf) {
   return {
     getItem: (k) => storage.getItem(prefixOf(k) + k),
@@ -40,19 +40,15 @@ function scoped(storage, prefixOf) {
   };
 }
 const realSession = window.sessionStorage;
-const realLocal = window.localStorage;
-const rootKey = `root:${store.root.toLowerCase()}:`;
 Object.defineProperty(window, 'sessionStorage', { value: scoped(realSession, () => `t${tab}:`), configurable: true });
-Object.defineProperty(window, 'localStorage', {
-  value: scoped(realLocal, (k) => (k === 'mdreview.openDirs' ? rootKey : '')),
-  configurable: true,
-});
+Object.defineProperty(window, 'localStorage', { value: parentMdr.uiStorage(store.root), configurable: true });
 
 /* ---------- ページの組み立て ---------- */
 const params = new URLSearchParams(location.search);
 const all = await store.listDocs();
 const asked = params.get('doc');
 const rel = asked && all.includes(asked) ? asked : await store.defaultDoc();
+if (rel) parentMdr.docShown(tab, rel); // タブの復元で、このファイルを開き直せるように
 
 // テンプレートはシェルが起動時に読んで持っている（shell.js の loadTemplates）
 const html = rel

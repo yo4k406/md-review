@@ -125,6 +125,34 @@ button.primary:hover { background: var(--navy-2); }
 .keys td { padding: 3px 10px; }
 .keys td:first-child { color: var(--ink); font-family: Consolas, monospace; white-space: nowrap; }
 
+/* ---------- 最近使ったもの ---------- */
+#recent { margin-top: 28px; text-align: left; }
+#recent[hidden] { display: none; }
+#recent h2 { font-size: 13px; color: var(--sub); font-weight: 600; margin: 0 0 6px; }
+#recent ul { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: #fff; overflow: hidden; }
+#recent li { display: flex; align-items: center; gap: 8px; padding: 7px 12px; cursor: pointer; font-size: 13px; }
+#recent li + li { border-top: 1px solid var(--line); }
+#recent li:hover { background: #FBF4E6; }
+#recent li .nm { font-weight: 600; white-space: nowrap; }
+#recent li .p { color: var(--sub); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; flex: 1; }
+#recent li.gone { color: #A9ABB5; }
+#recent li.gone .nm { font-weight: 400; text-decoration: line-through; }
+#recent li.gone::after { content: '見つかりません（押すと一覧から外す）'; font-size: 11px; white-space: nowrap; }
+.data-note { margin-top: 20px; font-size: 11px; color: var(--sub); }
+.data-note[hidden] { display: none; }
+
+/* ---------- 設定 ---------- */
+#settings { border: 0; border-radius: 12px; padding: 0; width: 520px; box-shadow: 0 12px 40px rgba(0,0,0,.3); color: var(--ink); }
+#settings::backdrop { background: rgba(30, 39, 97, .35); }
+#settings form { padding: 20px 24px; }
+#settings h2 { margin: 0 0 14px; font-size: 18px; color: var(--navy); }
+#settings h3 { margin: 18px 0 6px; font-size: 13px; color: var(--sub); }
+#settings .row { display: flex; align-items: center; gap: 10px; font-size: 14px; }
+#settings .note { margin: 4px 0 0; font-size: 12px; color: var(--sub); }
+#settings .note:empty { display: none; }
+#settings .path { margin: 0; font: 12px Consolas, monospace; word-break: break-all; background: var(--paper); padding: 6px 8px; border-radius: 6px; }
+#settings .actions { margin-top: 20px; text-align: right; }
+
 #drop {
   position: fixed; inset: 0; z-index: 10;
   display: grid; place-items: center;

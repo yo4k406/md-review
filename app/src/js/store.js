@@ -45,7 +45,11 @@ export class TabStore {
 
   /* ---------- 指摘ファイル ---------- */
   async loadComments(rel) {
-    const r = await invoke('read_comments', { tab: this.tab, rel });
+    return this.parseComments(rel, await invoke('read_comments', { tab: this.tab, rel }));
+  }
+
+  /** read_comments の結果（null = ファイルなし）を指摘の配列にする */
+  parseComments(rel, r) {
     if (!r) return { comments: [], mtime: 0 };
     try {
       const j = JSON.parse(r.text);
@@ -145,10 +149,11 @@ export class TabStore {
     return run;
   }
 
-  /** mtime が自分の知っている値と違うときだけ動く */
+  /** mtime が自分の知っている値と違うときだけ動く。読み直した rel の一覧を返す */
   async #refresh(rels) {
+    const changed = [];
     const opened = rels.filter((r) => this.docs.has(r));
-    if (!opened.length) return;
+    if (!opened.length) return changed;
     const stats = await invoke('stat_docs', { tab: this.tab, rels: opened });
     for (const s of stats) {
       const d = this.docs.get(s.rel);
@@ -159,8 +164,13 @@ export class TabStore {
         // メモリ上の古い指摘で紐づけ直さず、ファイルから読ませる
         if (jsonChanged) d.comments = [];
         await this.rebuild(s.rel, 'MD更新');
-      } else if (jsonChanged) await this.reloadComments(s.rel);
+        changed.push(s.rel);
+      } else if (jsonChanged) {
+        await this.reloadComments(s.rel);
+        changed.push(s.rel);
+      }
     }
+    return changed;
   }
 
   onTreeChanged() {
@@ -169,9 +179,13 @@ export class TabStore {
 
   async docIndex() {
     const all = await this.listDocs();
+    // 開いていないファイルの指摘は、あるものだけをまとめて読む
+    const files = new Map(
+      (await invoke('read_comments_many', { tab: this.tab, rels: all.filter((r) => !this.docs.has(r)) })).map((r) => [r.rel, r])
+    );
     const out = [];
     for (const rel of all) {
-      const cs = this.docs.has(rel) ? this.docs.get(rel).comments : (await this.loadComments(rel)).comments;
+      const cs = this.docs.has(rel) ? this.docs.get(rel).comments : this.parseComments(rel, files.get(rel)).comments;
       const i = rel.lastIndexOf('/');
       out.push({
         rel,

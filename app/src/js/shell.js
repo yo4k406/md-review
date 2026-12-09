@@ -6,6 +6,7 @@
  * - Rust からのファイル変更通知を、該当するタブの store に渡す
  */
 import { TabStore } from './store.js';
+import * as settings from './settings.js';
 
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
@@ -67,14 +68,16 @@ function newStartTab() {
 /**
  * 対象を開く。同じ対象が既に開いていれば、そのタブに切り替えるだけ。
  * いまスタート画面のタブを見ていれば、それを置き換える。そうでなければ新しいタブにする。
+ * opts.doc: 最初に開く MD（タブの復元用）。opts.onError: エラーを画面に出さず、これに渡す
  */
-async function openTarget(path) {
-  showError(null);
+async function openTarget(path, opts = {}) {
+  const fail = (msg) => (opts.onError ? opts.onError(msg) : showError(msg));
+  if (!opts.onError) showError(null);
   let r;
   try {
     r = await invoke('open_target', { path });
   } catch (e) {
-    showError(String(e));
+    fail(String(e));
     return null;
   }
   const same = tabs.find((t) => t.rust === r.tab);
@@ -87,7 +90,7 @@ async function openTarget(path) {
   if (!(await store.listDocs()).length) {
     stores.delete(r.tab);
     await invoke('close_target', { tab: r.tab }).catch(console.error);
-    showError(`${r.root} に .md がありません`);
+    fail(`${r.root} に .md がありません`);
     return null;
   }
 
@@ -104,8 +107,10 @@ async function openTarget(path) {
 
   const f = document.createElement('iframe');
   f.name = `tab-${r.tab}`; // ローダーは window.name で自分のタブを知る（iframe 内の移動でも保たれる）
-  f.src = '/review.html';
+  f.src = '/review.html' + (opts.doc && r.kind === 'dir' ? `?doc=${encodeURIComponent(opts.doc)}` : '');
   f.className = 'bg';
+  t.doc = r.kind === 'file' ? r.doc : opts.doc || null;
+  if (!opts.restore) settings.addRecent(t.path, r.kind); // 復元で開き直したものは、最近使った順を変えない
   $('#stage').append(f);
   t.frame = f;
 
@@ -133,6 +138,7 @@ function activate(id) {
     x.frame?.classList.toggle('bg', x.id !== id);
   }
   $('#start').hidden = t.kind !== 'start';
+  if (t.kind === 'start') renderRecent();
   if (t.kind !== 'start') showError(null);
   $('#open-parent').hidden = t.kind !== 'file';
   t.el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -140,6 +146,43 @@ function activate(id) {
   const title = t.kind === 'start' ? 'md-review' : `${t.name} — md-review`;
   document.title = title;
   win.setTitle(title).catch(() => {});
+  saveSession();
+}
+
+/* ---------- 前回のタブ ---------- */
+// 起動の処理（スタート画面を置く → 引数を開く／前回のタブを戻す）が終わるまでは保存しない。
+// 途中の状態（タブなし など）で前回の記録を上書きしないため
+let restoring = true;
+
+function saveSession() {
+  if (restoring) return;
+  const open = tabs.filter((t) => t.rust);
+  settings.setSession({
+    tabs: open.map((t) => ({ path: t.path, ...(t.kind === 'dir' && t.doc ? { doc: t.doc } : {}) })),
+    active: open.indexOf(activeTab()),
+  });
+}
+
+/** レビュー画面が MD を表示した（ローダーから） */
+function docShown(rust, rel) {
+  const t = tabs.find((x) => x.rust === rust);
+  if (!t || t.doc === rel) return;
+  t.doc = rel;
+  saveSession();
+}
+
+async function restoreSession() {
+  const s = settings.get().session;
+  if (!s?.tabs?.length) return;
+  const failed = [];
+  const opened = [];
+  for (const x of s.tabs) {
+    opened.push(await openTarget(x.path, { doc: x.doc, restore: true, onError: (m) => failed.push(m.split('\n')[0]) }));
+  }
+  const want = opened[s.active];
+  if (want) activate(want.id);
+  else if (s.active === -1) newStartTab();
+  if (failed.length) showError(`前回のタブのうち ${failed.length} 件を開けませんでした\n${failed.join('\n')}`);
 }
 
 function setBadge(t, n) {
@@ -180,19 +223,68 @@ async function closeTab(id) {
   }
   if (!tabs.length) return newStartTab();
   if (active === id) activate((tabs[i] || tabs[i - 1]).id);
+  else saveSession();
 }
 
 /* アプリの終了。書きかけがあれば確かめる */
+// Tauri はこのハンドラを待ってから閉じる（preventDefault しなければ）
 win.onCloseRequested(async (ev) => {
   const dirty = tabs.filter(hasDrafts);
-  if (!dirty.length) return;
-  ev.preventDefault(); // await より前に止める
-  const ok = await dialog.ask(
-    `書きかけの指摘があります（${dirty.map((t) => t.name).join('、')}）。終了すると消えます。終了しますか？`,
-    { title: 'md-review', kind: 'warning', okLabel: '終了する', cancelLabel: 'やめる' }
-  );
-  if (ok) await win.destroy();
+  if (dirty.length) {
+    const ok = await dialog.ask(
+      `書きかけの指摘があります（${dirty.map((t) => t.name).join('、')}）。終了すると消えます。終了しますか？`,
+      { title: 'md-review', kind: 'warning', okLabel: '終了する', cancelLabel: 'やめる' }
+    );
+    if (!ok) return ev.preventDefault();
+  }
+  await settings.flush(); // 遅らせていた設定の書き込み（前回のタブなど）を済ませてから閉じる
 });
+
+/* ---------- 最近使ったもの（スタート画面） ---------- */
+async function renderRecent() {
+  const list = settings.get().recent;
+  $('#recent').hidden = !list.length;
+  if (!list.length) return;
+  const alive = await invoke('exists', { paths: list.map((r) => r.path) }).catch(() => list.map(() => true));
+  $('#recent-list').replaceChildren(
+    ...list.map((r, i) => {
+      const li = document.createElement('li');
+      const name = r.path.split(/[\\/]/).filter(Boolean).pop() || r.path;
+      li.dataset.kind = r.kind;
+      li.title = r.path;
+      li.classList.toggle('gone', !alive[i]);
+      li.innerHTML = `<span class="nm">${esc(name)}</span><span class="p">${esc(r.path)}</span>`;
+      li.onclick = () => {
+        if (alive[i]) return openTarget(r.path);
+        settings.removeRecent(r.path);
+        renderRecent();
+      };
+      return li;
+    })
+  );
+}
+
+/* ---------- 設定画面 ---------- */
+function openSettings() {
+  const s = settings.get();
+  $('#set-restore').checked = s.restore;
+  $('#set-recent-count').textContent = `${s.recent.length} 件`;
+  $('#set-recent-clear').disabled = !s.recent.length;
+  $('#set-data-dir').textContent = settings.info.dataDir;
+  $('#set-data-note').textContent = settings.info.fallback
+    ? 'exe と同じフォルダに書き込めないため、こちらに保存しています。'
+    : '設定と WebView2 のキャッシュを、exe と同じフォルダに置いています。exe と一緒に移動・削除できます。';
+  $('#settings').showModal();
+}
+$('#open-settings').onclick = openSettings;
+$('#set-restore').onchange = (e) => settings.setRestore(e.target.checked);
+$('#set-recent-clear').onclick = () => {
+  settings.clearRecent();
+  $('#set-recent-count').textContent = '0 件';
+  $('#set-recent-clear').disabled = true;
+  renderRecent();
+};
+$('#set-data-open').onclick = () => invoke('open_data_dir').catch((e) => showError(String(e)));
 
 /* ---------- エラー ---------- */
 let barErrorTimer = null;
@@ -322,16 +414,40 @@ await listen('fs-changed', async ({ payload }) => {
   const s = stores.get(payload.tab);
   if (!s) return;
   if (payload.tree) s.onTreeChanged();
-  if (payload.rels.length) await s.refresh(payload.rels);
+  if (!payload.rels.length) return;
+  const changed = await s.refresh(payload.rels);
+  // 表示中のファイルが変わったら、すぐ読み直させる。
+  // レビュー画面は 2.5 秒ごとにしか状態を見に来ないので、待つと反映が遅れる。
+  // 読み直しは画面の JS が変更に気づいたときと同じ動き。拡大表示中だけは、画面の JS に任せて待つ
+  const t = tabs.find((x) => x.rust === payload.tab);
+  const w = t?.frame?.contentWindow;
+  if (!w || !changed.includes(t.doc)) return;
+  if (w.document.querySelector('#lb')?.hidden === false) return;
+  w.location.reload();
 });
 // 起動中にもう一度 exe が起動された（MD をダブルクリック、exe へのドロップなど）
 await listen('open-request', ({ payload }) => openAll(payload));
 
 // ローダーが使う口と、開発時の確認（scripts/cdp.mjs）から使う口
-window.mdr = { stores, templates, shortcut, open: openTarget, openAll, tabs, activate, closeTab, newStartTab, hasDrafts };
+window.mdr = {
+  stores, templates, shortcut, docShown, uiStorage: settings.uiStorage,
+  open: openTarget, openAll, tabs, activate, closeTab, newStartTab, hasDrafts, settings,
+};
 
 /* ---------- 起動 ---------- */
 await invoke('close_all'); // 画面の読み直し（WebView の再起動など）で、前のタブが Rust 側に残っていれば片付ける
+await settings.load();
+if (settings.info.fallback) {
+  $('#data-note').textContent = `設定は ${settings.info.dataDir} に保存しています（exe と同じフォルダに書き込めないため）`;
+  $('#data-note').hidden = false;
+}
 const initial = await invoke('initial_targets');
-newStartTab(); // 先にスタート画面を置き、引数があればそれを置き換える
-if (initial.length) await openAll(initial);
+newStartTab(); // 先にスタート画面を置き、開くものがあればそれを置き換える
+// MD やフォルダを指定して起動されたら、それだけを開く。指定がなければ前回のタブを戻す
+try {
+  if (initial.length) await openAll(initial);
+  else if (settings.get().restore) await restoreSession();
+} finally {
+  restoring = false;
+  saveSession();
+}
