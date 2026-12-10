@@ -277,6 +277,20 @@ pub fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
 mod tests {
     use super::*;
 
+    /// 更新時刻（ms の小数）は画面と JSON で往復する（write_comments の expect）。
+    /// 1ビットでもずれると、そのファイルは「外部で書き換えられた」扱いになり続けて保存できない
+    #[test]
+    fn mtime_survives_json_roundtrip() {
+        use std::time::Duration;
+        // 2026-12-10 に保存できなくなった実ファイルの時刻と、その近く
+        for i in 0..20000u32 {
+            let t = UNIX_EPOCH + Duration::new(1_796_887_766, 462_930_600 + i * 100);
+            let ms = t.duration_since(UNIX_EPOCH).unwrap().as_secs_f64() * 1000.0;
+            let back: f64 = serde_json::from_str(&serde_json::to_string(&ms).unwrap()).unwrap();
+            assert_eq!(back, ms, "{ms} が往復でずれた");
+        }
+    }
+
     #[test]
     fn review_dir_migrates_from_legacy() {
         let root = std::env::temp_dir().join(format!("mdr-files-{}", std::process::id()));

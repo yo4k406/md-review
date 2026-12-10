@@ -18,6 +18,7 @@
  * JSON の形式・書き戻すタイミング・ID の振り方はスキルとアプリで同じでなければならない（ここが1か所なのはそのため）。
  */
 import { splitBlocks, splitTextBlocks, relink } from './blocks.js';
+import { sha1 } from './sha1.js';
 import { renderBody, renderText, renderImage, renderExternal, renderOther, esc } from './render.js';
 import { kindOf, isReviewable, isOpenable, hasText } from './kinds.js';
 
@@ -88,7 +89,7 @@ export class ReviewStore {
     this.onOpen = o.onOpen || null;
     this.iconUrl = o.iconUrl || null;
     this.onCount = null; // (未対応の合計) => void。一覧を作るたびに呼ぶ（アプリのタブの件数表示）
-    this.docs = new Map(); // rel -> {blocks, comments, version, mtime, jsonMtime}
+    this.docs = new Map(); // rel -> {blocks, comments, version, mtime, jsonMtime, bodySig}
     this.lists = new Map(); // all(true/false) -> { files, dirs, truncated }。onTreeChanged で捨てる
     this.lastStat = 0;
     this.queue = Promise.resolve(); // 状態を変える処理は1本ずつ
@@ -253,7 +254,11 @@ export class ReviewStore {
       }
     }
     d.comments = relink(src, d.blocks);
-    d.version = (d.version || 0) + 1;
+    // 版は「本文が変わった」印。画面は版が変わると読み直す。中身が同じなら（Excel を保存した、
+    // 保存し直しただけ、など）上げない。指摘の変化は画面が /api/state の comments で拾う
+    const sig = sha1(md.text);
+    if (first || sig !== d.bodySig) d.version = (d.version || 0) + 1;
+    d.bodySig = sig;
     d.mtime = md.mtime;
     this.docs.set(rel, d);
     // 紐づけ直したアンカーを書き戻す。外部で JSON が書き換えられていたら、そちらを読み直して紐づけ直してから書く
@@ -274,8 +279,7 @@ export class ReviewStore {
   async #reloadComments(rel) {
     const d = this.docs.get(rel);
     const { comments, mtime } = await this.#loadComments(rel);
-    d.comments = relink(comments, d.blocks);
-    d.version++;
+    d.comments = relink(comments, d.blocks); // 版は上げない（本文は変わっていない。画面はカードだけ描き直す）
     d.jsonMtime = mtime;
     console.log(`[指摘の外部更新] ${rel} — ${d.comments.length} 件を読み直しました`);
   }

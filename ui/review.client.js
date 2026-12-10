@@ -48,6 +48,7 @@
   /* 指摘の編集。書きかけは同じ下書き置き場に、編集中のカードは別キーに控え、
    * 外部変更で画面が読み直されても同じカードの入力欄に戻す */
   const EDITING = 'mdreview.editing';
+  const COMPOSER = 'mdreview.composer';
   const editKey = (id) => [DOC, 'edit', id].join('\u0000');
   let editing = (() => {
     const [doc, id] = (sessionStorage.getItem(EDITING) || '').split('\u0000');
@@ -398,10 +399,39 @@
     composer.style.left = Math.max(12, Math.min(rect.left, innerWidth - 332)) + 'px';
     $('#composer-body').focus();
     blocks[blockIndex]?.classList.add('sel');
+    // 開いていることを控える。保存の失敗や外部変更で画面が読み直されても、同じ場所で開き直す
+    sessionStorage.setItem(COMPOSER, JSON.stringify({ doc: DOC, blockIndex, quote: quote || null, err: '' }));
+  }
+
+  function showComposerErr(msg) {
+    $('#composer-err').textContent = msg;
+    $('#composer-err').hidden = false;
+    const s = readComposer();
+    if (s) sessionStorage.setItem(COMPOSER, JSON.stringify({ ...s, err: msg }));
+  }
+
+  /** 読み直す前に開いていた入力欄（このファイルのものだけ） */
+  function readComposer() {
+    try {
+      const s = JSON.parse(sessionStorage.getItem(COMPOSER) || 'null');
+      return s && s.doc === DOC ? s : null;
+    } catch { return null; }
+  }
+
+  /** 読み直す前に開いていた入力欄を、同じ場所で開き直す */
+  function reopenComposer() {
+    const s = readComposer();
+    if (!s) return;
+    const el = s.blockIndex === 'doc' ? $('#doc-add') : blocks[s.blockIndex];
+    if (!el || el.hidden) return sessionStorage.removeItem(COMPOSER); // 段落が無くなった（書きかけは ＋ に残る）
+    el.scrollIntoView({ block: 'center' });
+    openComposer(s.blockIndex, s.quote, el.getBoundingClientRect());
+    if (s.err) showComposerErr(s.err);
   }
 
   function closeComposer() {
     writeDraft(draftId, $('#composer-body').value.trim()); // 閉じても文面は捨てない
+    sessionStorage.removeItem(COMPOSER);
     draftId = null;
     composer.hidden = true;
     $('#composer-err').hidden = true;
@@ -419,9 +449,7 @@
     const r = await change('/api/comments', { method: 'POST', body: JSON.stringify({ ...pending, body }) });
     saving = false;
     if (!r.ok) {
-      // 閉じない。文面は下書きに残っている
-      $('#composer-err').textContent = `${r.error} ${SAVE_HINT}`;
-      $('#composer-err').hidden = false;
+      showComposerErr(`${r.error} ${SAVE_HINT}`); // 閉じない。文面は下書きに残っている
       return;
     }
     writeDraft(draftId, ''); // 保存できたら下書きは要らない
@@ -1028,7 +1056,9 @@
   }
 
   buildOutline();
-  pull();
+  pull().catch(() => {}).then(reopenComposer);
   setInterval(pull, 2500);
+  // アプリが変更を知ったときに呼ぶ（待たずに反映する）
+  window.mdReviewPull = () => pull().catch(() => {});
   renderMermaid(); // 図の描画は本文表示を待たせない（失敗してもレビューは動く）
 })();

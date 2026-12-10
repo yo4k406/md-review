@@ -93,8 +93,20 @@ test('review-store: 外部で JSON が変わったら refresh で読み直す', 
   assert.deepEqual(await s.refresh(['a.md']), ['a.md']);
   const [, st] = await api(s, '/api/state' + q);
   assert.equal(st.comments[0].status, 'wontfix');
-  assert.ok(st.version > v1);
+  assert.equal(st.version, v1); // 本文は変わっていないので、画面は読み直さずカードだけ描き直す
   assert.deepEqual(await s.refresh(['a.md']), []); // 変わっていなければ何もしない
+});
+
+test('review-store: 版が上がるのは本文の中身が変わったときだけ', async () => {
+  const f = fakeFs({ 'a.md': MD });
+  const s = make(f);
+  const v1 = (await api(s, '/api/state' + q))[1].version;
+  f.writeMd('a.md', MD); // 保存し直しただけ（更新時刻だけ変わる）
+  assert.deepEqual(await s.refresh(['a.md']), ['a.md']);
+  assert.equal((await api(s, '/api/state' + q))[1].version, v1);
+  f.writeMd('a.md', MD + '\n追記した段落。\n');
+  await s.refresh(['a.md']);
+  assert.ok((await api(s, '/api/state' + q))[1].version > v1);
 });
 
 test('review-store: MD と JSON が同時に変わったら、メモリ上の古い指摘ではなくファイルから読む', async () => {

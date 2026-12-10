@@ -429,14 +429,13 @@ await listen('fs-changed', async ({ payload }) => {
   if (payload.tree) s.onTreeChanged();
   if (!payload.rels.length) return;
   const changed = await s.refresh(payload.rels);
-  // 表示中のファイルが変わったら、すぐ読み直させる。
-  // レビュー画面は 2.5 秒ごとにしか状態を見に来ないので、待つと反映が遅れる。
-  // 読み直しは画面の JS が変更に気づいたときと同じ動き。拡大表示中だけは、画面の JS に任せて待つ
+  // 表示中のファイルが変わったら、すぐ状態を取りに行かせる（画面は 2.5 秒ごとにしか見に来ないので、待つと反映が遅れる）。
+  // 画面全体を読み直すかは画面の JS が決める: 本文が変わったときだけ読み直し、指摘だけならカードを描き直す
   const t = tabs.find((x) => x.rust === payload.tab);
   const w = t?.frame?.contentWindow;
   if (!w || !changed.includes(t.doc)) return;
-  if (w.document.querySelector('#lb')?.hidden === false) return;
-  w.location.reload();
+  if (typeof w.mdReviewPull === 'function') w.mdReviewPull();
+  else if (w.document.querySelector('#lb')?.hidden !== false) w.location.reload(); // 古い画面
 });
 // 起動中にもう一度 exe が起動された（MD をダブルクリック、exe へのドロップなど）
 await listen('open-request', ({ payload }) => openAll(payload));

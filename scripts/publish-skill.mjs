@@ -33,7 +33,19 @@ const src = {
 };
 
 fs.mkdirSync(dest, { recursive: true });
-for (const p of ['SKILL.md', 'scripts', 'templates', path.join('bin', 'md-review.exe')]) {
+const withExe = !opt('--no-exe') && fs.existsSync(src.exe);
+// アプリが起動中だと exe を上書きできない。途中で止まるとスキルが欠けた状態になるので、何も消さないうちに確かめる
+const destExe = path.join(dest, 'bin', 'md-review.exe');
+if (withExe && fs.existsSync(destExe)) {
+  try {
+    fs.closeSync(fs.openSync(destExe, 'r+'));
+  } catch (e) {
+    console.error(`発行をやめました: ${destExe} が使用中です（${e.code}）。md-review アプリを閉じてから、もう一度実行してください。`);
+    console.error('exe を入れずに発行するなら --no-exe を付けてください。');
+    process.exit(1);
+  }
+}
+for (const p of ['SKILL.md', 'scripts', 'templates', ...(withExe ? [path.join('bin', 'md-review.exe')] : [])]) {
   fs.rmSync(path.join(dest, p), { recursive: true, force: true });
 }
 // 以前の発行で入れた node_modules と package*.json は、もう使わないので消す

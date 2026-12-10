@@ -1,6 +1,6 @@
 [package]
 name = "md-review"
-version = "0.1.0"
+version = "1.0.1"
 description = "マークダウンを開いて段落ごとに指摘を書き込むレビューアプリ"
 edition = "2021"
 
@@ -19,7 +19,9 @@ tauri-plugin-single-instance = "2"
 # Tauri が中で使っているもの（版を揃えて二重に入らないようにする）。WebView2 の有無を先に調べるためだけに使う
 wry = { version = "0.58", default-features = false }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# float_roundtrip: 画面から返ってくる更新時刻（ms の小数）を丸めずに読む。既定の読み方は最後の桁がずれることがあり、
+# 指摘ファイルの「最後に読んだときと同じか」の確認が毎回外れて、そのファイルだけ保存できなくなっていた
+serde_json = { version = "1", features = ["float_roundtrip"] }
 notify = "8"
 sha1_smol = "1"
 percent-encoding = "2"
