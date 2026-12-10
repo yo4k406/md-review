@@ -11,7 +11,7 @@ const require = createRequire(import.meta.url);
 const old = hasOld() ? require(path.join(OLD_SKILL, 'scripts', 'lib', 'blocks.js')) : null;
 
 const commentsFor = (md) => {
-  const p = path.join(path.dirname(md), 'review', path.basename(md).replace(/\.md$/i, '') + '.comments.json');
+  const p = path.join(path.dirname(md), '.review', path.basename(md).replace(/\.md$/i, '') + '.comments.json');
   if (!fs.existsSync(p)) return [];
   const j = JSON.parse(fs.readFileSync(p, 'utf8'));
   return Array.isArray(j) ? j : j.comments || [];

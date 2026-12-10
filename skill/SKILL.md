@@ -189,16 +189,20 @@ MD に書かれたリンクを、この画面で押せる形に直します（**
 
 ## 指摘の置き場所
 
-MD と同じ階層の `review/` に、ファイルごとに1つ。
+MD と同じ階層の `.review/` に、ファイルごとに1つ。
 
 ```
 docs/
 ├ 01_概要.md
 ├ 02_設計.md
-└ review/
+└ .review/
    ├ 01_概要.comments.json
    └ 02_設計.comments.json
 ```
+
+以前は `review/`（ドットなし）に置いていました。`.review/` に無く `review/` にだけあれば、そちらを読み、
+次に書き戻すとき（開いただけでも）に `.review/` へ移して `review/` 側を消します（空になった `review/` フォルダも消す）。
+「指摘を反映して」で JSON を読むときも、`.review/` に無ければ `review/` を見てください。
 
 ```json
 {
@@ -239,7 +243,7 @@ docs/
 
 「レビューの指摘を反映して」と言われたら、こう進めます。
 
-1. 対象フォルダの `review/*.comments.json` を読み、`status: "open"` を拾う
+1. 対象フォルダの `.review/*.comments.json`（無ければ以前の `review/*.comments.json`）を読み、`status: "open"` を拾う
 2. `anchor.path`（見出しパス）→ `anchor.content`（当時の本文）→ `quote` の順に手がかりにして、
    MD の該当箇所を特定する
    - `"scope": "doc"` の指摘は**ファイル全体**への指摘。特定の箇所はないので、MD 全体を見て該当するところをすべて直す

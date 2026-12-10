@@ -76,11 +76,38 @@ pub fn resolve(root: &Path, rel: &str) -> Result<PathBuf, String> {
     Ok(root.join(p))
 }
 
-/// MD に対応する指摘ファイル: <MD のフォルダ>/review/<名前>.comments.json
-pub fn json_path_for(md_abs: &Path) -> PathBuf {
+/// 指摘ファイルを置くフォルダ（MD と同じ階層）。'.' で始まるので走査の対象にもならない
+pub const REVIEW_DIR: &str = ".review";
+/// 以前の置き場所。読むことはあるが、書くときは REVIEW_DIR に移す
+pub const LEGACY_REVIEW_DIR: &str = "review";
+
+fn json_in(md_abs: &Path, dir: &str) -> PathBuf {
     let name = md_abs.file_name().unwrap_or_default().to_string_lossy();
     let stem = if is_md(&name) { &name[..name.len() - 3] } else { &name[..] };
-    md_abs.parent().unwrap_or(Path::new("")).join("review").join(format!("{stem}.comments.json"))
+    md_abs.parent().unwrap_or(Path::new("")).join(dir).join(format!("{stem}.comments.json"))
+}
+
+/// MD に対応する指摘ファイル（書く先）: <MD のフォルダ>/.review/<名前>.comments.json
+pub fn json_path_for(md_abs: &Path) -> PathBuf {
+    json_in(md_abs, REVIEW_DIR)
+}
+
+/// いま読むべき指摘ファイル。.review に無く、以前の review にだけあればそちらを返す
+pub fn json_current(md_abs: &Path) -> PathBuf {
+    let new = json_path_for(md_abs);
+    if new.exists() {
+        return new;
+    }
+    let old = json_in(md_abs, LEGACY_REVIEW_DIR);
+    if old.exists() { old } else { new }
+}
+
+/// 以前の review にあった指摘ファイルを消す（.review に書いた後）。空になった review フォルダも消す
+pub fn drop_legacy(old: &Path) {
+    let _ = std::fs::remove_file(old);
+    if let Some(dir) = old.parent() {
+        let _ = std::fs::remove_dir(dir); // 空でなければ失敗するだけ
+    }
 }
 
 /// 更新時刻（ms）。無ければ None
@@ -100,4 +127,35 @@ pub fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
         let _ = std::fs::remove_file(&tmp);
         format!("書き込めません: {} — {e}", path.display())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn review_dir_migrates_from_legacy() {
+        let root = std::env::temp_dir().join(format!("mdr-files-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("review")).unwrap();
+        let md = root.join("a.md");
+        std::fs::write(&md, "# a\n").unwrap();
+
+        // 何も無ければ .review を指す
+        assert_eq!(json_current(&md), root.join(".review").join("a.comments.json"));
+
+        // 以前の review にだけあれば、そちらを読む
+        let old = root.join("review").join("a.comments.json");
+        std::fs::write(&old, "{}").unwrap();
+        assert_eq!(json_current(&md), old);
+
+        // .review に書いて以前のものを消すと、空の review フォルダも消える
+        write_atomic(&json_path_for(&md), "{}").unwrap();
+        drop_legacy(&old);
+        assert!(!old.exists());
+        assert!(!root.join("review").exists());
+        assert_eq!(json_current(&md), json_path_for(&md));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

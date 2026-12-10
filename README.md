@@ -1,7 +1,7 @@
 # md-review デスクトップ版
 
 Claude Code のスキル `md-review` のレビュー画面を、Node.js がなくても使える Windows アプリ（Tauri 2）にしたもの。
-フォルダか MD ファイルを開いて、段落ごとに指摘を書き込む。指摘の形式（`review/*.comments.json`）はスキルと同じ。
+フォルダか MD ファイルを開いて、段落ごとに指摘を書き込む。指摘の形式（`.review/*.comments.json`）はスキルと同じ。
 
 - 仕様: [docs/仕様書.md](docs/仕様書.md)
 - 進み具合と残っている課題: [docs/ロードマップ.md](docs/ロードマップ.md)

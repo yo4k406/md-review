@@ -3,7 +3,7 @@
  * md-review — マークダウンをブラウザでレビューするためのローカルサーバ。
  *   node review.js <ファイル or フォルダ> [ポート] [--browser]
  *   デスクトップ版アプリ（../bin/md-review.exe か MD_REVIEW_APP）があればアプリで開く。--browser でブラウザに固定。
- * マークダウンは読むだけ。指摘は <md と同じ場所>/review/<名前>.comments.json に貯まる。
+ * マークダウンは読むだけ。指摘は <md と同じ場所>/.review/<名前>.comments.json に貯まる。
  */
 const http = require('node:http');
 const fs = require('node:fs');
@@ -125,10 +125,25 @@ function listDocs() {
   return out.sort((a, b) => a.localeCompare(b, 'ja'));
 }
 
-const jsonPathFor = (rel) => {
+/* 指摘ファイルは MD と同じ階層の .review/ に置く（'.' 始まりなので走査の対象にもならない）。
+ * 以前は review/ に置いていた。そちらにしか無ければそちらを読み、書くときに .review/ へ移して review/ 側を消す。 */
+const jsonIn = (rel, dir) => {
   const abs = path.join(root, rel);
-  return path.join(path.dirname(abs), 'review', path.basename(abs).replace(/\.md$/i, '') + '.comments.json');
+  return path.join(path.dirname(abs), dir, path.basename(abs).replace(/\.md$/i, '') + '.comments.json');
 };
+const jsonPathFor = (rel) => jsonIn(rel, '.review');
+/** いま読むべき指摘ファイル（.review か、以前の review） */
+const jsonCurrent = (rel) => {
+  const p = jsonPathFor(rel);
+  if (fs.existsSync(p)) return p;
+  const old = jsonIn(rel, 'review');
+  return fs.existsSync(old) ? old : p;
+};
+/** 以前の review にあった指摘ファイルを消す。空になった review フォルダも消す */
+function dropLegacy(old) {
+  try { fs.unlinkSync(old); } catch { /* 既に無い */ }
+  try { fs.rmdirSync(path.dirname(old)); } catch { /* 空でなければ残す */ }
+}
 
 /* ---------- 二重起動の防止 ----------
  * 同じフォルダに2台立てると、それぞれが持つ指摘でファイルを上書きし合って消える。
@@ -178,26 +193,29 @@ const io = {
     return { text: fs.readFileSync(abs, 'utf8'), mtime: fs.statSync(abs).mtimeMs };
   },
   readComments: (rels) =>
-    rels.filter((rel) => fs.existsSync(jsonPathFor(rel))).map((rel) => {
-      const p = jsonPathFor(rel);
+    rels.filter((rel) => fs.existsSync(jsonCurrent(rel))).map((rel) => {
+      const p = jsonCurrent(rel);
       return { rel, text: fs.readFileSync(p, 'utf8'), mtime: fs.statSync(p).mtimeMs };
     }),
   // 最後に読んだときの更新時刻（expect）と今が違えば書かない。Claude が JSON を直している最中に上書きしないため
   writeComments: (rel, text, expect) => {
     const p = jsonPathFor(rel);
-    if (statOf(p) !== expect) return { ok: false, mtime: statOf(p) };
+    const cur = jsonCurrent(rel);
+    if (statOf(cur) !== expect) return { ok: false, mtime: statOf(cur) };
     if (text === null) {
-      if (fs.existsSync(p)) fs.unlinkSync(p); // 開いただけのファイルに空JSONを散らかさない
+      if (fs.existsSync(cur)) fs.unlinkSync(cur); // 開いただけのファイルに空JSONを散らかさない
+      if (cur !== p) dropLegacy(cur);
       return { ok: true, mtime: 0 };
     }
     fs.mkdirSync(path.dirname(p), { recursive: true });
     fs.writeFileSync(p, text, 'utf8');
+    if (cur !== p) dropLegacy(cur);
     return { ok: true, mtime: statOf(p) };
   },
   statDocs: (rels) =>
     rels.map((rel) => {
       const md = path.join(root, rel);
-      return { rel, md_mtime: fs.existsSync(md) ? fs.statSync(md).mtimeMs : null, json_mtime: statOf(jsonPathFor(rel)) };
+      return { rel, md_mtime: fs.existsSync(md) ? fs.statSync(md).mtimeMs : null, json_mtime: statOf(jsonCurrent(rel)) };
     }),
 };
 
@@ -206,6 +224,7 @@ function watch(rel) {
   const check = () => store.refresh([rel]).catch((e) => console.error(e));
   fs.watchFile(path.join(root, rel), { interval: 800 }, check);
   fs.watchFile(jsonPathFor(rel), { interval: 800 }, check);
+  fs.watchFile(jsonIn(rel, 'review'), { interval: 800 }, check); // 以前の置き場所（移す前）
 }
 
 /* ---------- HTML ---------- */

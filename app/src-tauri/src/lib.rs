@@ -184,7 +184,7 @@ fn read_md(state: State<AppState>, tab: String, rel: String) -> Result<Text, Str
 
 #[tauri::command]
 fn read_comments(state: State<AppState>, tab: String, rel: String) -> Result<Option<Text>, String> {
-    let p = files::json_path_for(&state.md(&tab, &rel)?);
+    let p = files::json_current(&state.md(&tab, &rel)?);
     match std::fs::read(&p) {
         Ok(bytes) => Ok(Some(Text { text: String::from_utf8_lossy(&bytes).into_owned(), mtime: files::mtime(&p).unwrap_or(0.0) })),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -205,7 +205,7 @@ struct CommentsOf {
 fn read_comments_many(state: State<AppState>, tab: String, rels: Vec<String>) -> Result<Vec<CommentsOf>, String> {
     let mut out = Vec::new();
     for rel in rels {
-        let p = files::json_path_for(&state.md(&tab, &rel)?);
+        let p = files::json_current(&state.md(&tab, &rel)?);
         if let Ok(bytes) = std::fs::read(&p) {
             out.push(CommentsOf { text: String::from_utf8_lossy(&bytes).into_owned(), mtime: files::mtime(&p).unwrap_or(0.0), rel });
         }
@@ -222,22 +222,32 @@ struct Written {
 /// 指摘ファイルを書く。text が null なら消す。
 /// expect は画面側が最後に知っている更新時刻（無ければ 0）。今の値と違えば書かずに ok:false を返す。
 /// Claude が JSON を直している最中に古い内容で上書きして、返信や状態の変更を消さないため。
+/// 以前の置き場所（review/）から読んでいたものは、書くときに .review/ へ移し、review/ 側を消す。
 #[tauri::command]
 fn write_comments(state: State<AppState>, tab: String, rel: String, text: Option<String>, expect: f64) -> Result<Written, String> {
-    let p = files::json_path_for(&state.md(&tab, &rel)?);
+    let md = state.md(&tab, &rel)?;
+    let p = files::json_path_for(&md);
+    let cur = files::json_current(&md); // いま読んでいるファイル（.review か、以前の review）
     let _w = state.write.lock().unwrap();
-    let now = files::mtime(&p).unwrap_or(0.0);
+    let now = files::mtime(&cur).unwrap_or(0.0);
     if now != expect {
         return Ok(Written { ok: false, mtime: now });
     }
+    let legacy = cur != p;
     match text {
         Some(t) => {
             files::write_atomic(&p, &t)?;
+            if legacy {
+                files::drop_legacy(&cur);
+            }
             Ok(Written { ok: true, mtime: files::mtime(&p).unwrap_or(0.0) })
         }
         None => {
-            if p.exists() {
-                std::fs::remove_file(&p).map_err(|e| format!("消せません: {} — {e}", p.display()))?;
+            if cur.exists() {
+                std::fs::remove_file(&cur).map_err(|e| format!("消せません: {} — {e}", cur.display()))?;
+            }
+            if legacy {
+                files::drop_legacy(&cur);
             }
             Ok(Written { ok: true, mtime: 0.0 })
         }
@@ -251,7 +261,7 @@ fn stat_docs(state: State<AppState>, tab: String, rels: Vec<String>) -> Result<V
         let p = state.md(&tab, &rel)?;
         out.push(DocStat {
             md_mtime: files::mtime(&p),
-            json_mtime: files::mtime(&files::json_path_for(&p)).unwrap_or(0.0),
+            json_mtime: files::mtime(&files::json_current(&p)).unwrap_or(0.0),
             rel,
         });
     }
@@ -377,14 +387,14 @@ fn start_watch(app: &AppHandle, tab: &str, root: &Path, kind: Kind, doc: Option<
 
 /// 変更されたパスを、対応する MD の相対パスにする。(rel, MD そのものか)
 ///   docs/a.md                       → ("docs/a.md", true)
-///   docs/review/a.comments.json     → ("docs/a.md", false)
+///   docs/.review/a.comments.json    → ("docs/a.md", false)（以前の docs/review/ も同じ）
 fn classify(root: &Path, p: &Path) -> Option<(String, bool)> {
     let rel = files::to_rel(root, p)?;
     let parts: Vec<&str> = rel.split('/').collect();
     let (name, dirs) = parts.split_last()?;
     if let Some(stem) = name.strip_suffix(".comments.json") {
         let (review, dirs) = dirs.split_last()?;
-        if *review != "review" || dirs.iter().any(|d| files::skipped(d)) {
+        if (*review != files::REVIEW_DIR && *review != files::LEGACY_REVIEW_DIR) || dirs.iter().any(|d| files::skipped(d)) {
             return None;
         }
         let mut v: Vec<String> = dirs.iter().map(|s| s.to_string()).collect();
