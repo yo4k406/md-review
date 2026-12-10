@@ -30,7 +30,7 @@ const unroot = (s, from) => s.split(from).join('<ROOT>').split(JSON.stringify(fr
 
 function start(skill, dir, port) {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [path.join(skill, 'scripts', 'review.js'), dir, String(port)], { stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, [path.join(skill, 'scripts', 'review.js'), dir, String(port), '--browser'], { stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '', err = '';
     const timer = setTimeout(() => { child.kill(); reject(new Error(`起動しません: ${err || out}`)); }, 15000);
     child.stdout.on('data', (d) => {
