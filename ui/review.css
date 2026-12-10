@@ -12,8 +12,8 @@ body {
 
 .bar {
   position: sticky; top: 0; z-index: 20; display: flex; justify-content: space-between;
-  align-items: center; gap: 16px; padding: 10px 20px;
-  background: var(--navy); color: #fff; font-size: 13px;
+  align-items: center; gap: 16px; padding: 7px 20px;
+  background: #3A4677; color: #fff; font-size: 12px;
 }
 .bar-l { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .bar-l strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -48,6 +48,8 @@ body.nav-hidden #nav, body.side-hidden #side { display: none; }
 .nav-head { flex: none; padding: 0 4px 6px; border-bottom: 1px solid var(--line); margin-bottom: 8px; }
 .nav-label { font-size: 10px; color: var(--gray); letter-spacing: .04em; margin-bottom: 2px; }
 #doc-list { flex: 0 1 auto; height: var(--treeh, auto); min-height: 56px; overflow-y: auto; overscroll-behavior: contain; }
+/* 見出し一覧が無いファイル（Office など・画像など）では高さを変える境目も無いので、ツリーを下まで伸ばす */
+#nav:has(#outline[hidden]) #doc-list { height: auto; flex: 1 1 auto; }
 /* ツリーと見出しの境目。ドラッグで高さを変える */
 .nav-split { flex: none; position: relative; height: 9px; margin: 3px 0; cursor: row-resize; }
 .nav-split::before {

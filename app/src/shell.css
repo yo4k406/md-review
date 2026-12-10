@@ -32,7 +32,6 @@ body {
   color: #fff;
 }
 #bar > * { flex: none; white-space: nowrap; align-self: center; }
-#bar .brand { font-weight: 700; letter-spacing: .02em; margin-right: 6px; }
 #bar .sp { flex: 1 1 0; }
 button {
   font: inherit;
