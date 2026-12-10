@@ -80,7 +80,7 @@ export function setSession(session) {
 /* ---------- 画面の設定 ----------
  * レビュー画面（スキルと同じ JS）は localStorage を使う。ローダーがそれをここに振り向ける。
  * WebView2 のデータの置き場所や origin が変わっても消えないように、設定ファイルに持つ */
-const PER_ROOT = new Set(['mdreview.openDirs']);
+const PER_ROOT = new Set(['mdreview.openDirs', 'mdreview.showAll']);
 
 export function uiStorage(root) {
   const rootKey = root.toLowerCase();

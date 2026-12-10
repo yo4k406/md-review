@@ -11,7 +11,7 @@ const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 // core/ はデスクトップ版と共通。ソースは C:\Dev\md-review（skill/ と core/）が正で、npm run publish-skill で発行する（ここでは直さない）
-const { ReviewStore } = require('./core/review-store.js');
+const { ReviewStore, LIST_LIMIT } = require('./core/review-store.js');
 const { encodePath } = require('./core/render.js');
 const { kindOf, isReviewable, commentsName } = require('./core/kinds.js');
 
@@ -22,6 +22,18 @@ function openWithDefaultApp(abs) {
   const [cmd, args] =
     process.platform === 'win32' ? ['explorer.exe', [abs]] : process.platform === 'darwin' ? ['open', [abs]] : ['xdg-open', [abs]];
   spawn(cmd, args, { detached: true, stdio: 'ignore' }).unref();
+}
+
+/** エクスプローラーで、そのファイルを選んだ状態でフォルダを開く（ファイル自体は開かない。実行もしない） */
+function revealInExplorer(abs) {
+  if (process.env.MD_REVIEW_NO_OPEN) return console.log(`[場所を開く] ${abs}`);
+  const { spawn } = require('node:child_process');
+  if (process.platform === 'win32') {
+    // explorer は /select,"<パス>" の形でないと、空白を含むパスを正しく受け取れない（Windows のパスに " は使えない）
+    spawn('explorer.exe', [`/select,"${abs}"`], { detached: true, stdio: 'ignore', windowsVerbatimArguments: true }).unref();
+  } else {
+    spawn(process.platform === 'darwin' ? 'open' : 'xdg-open', [path.dirname(abs)], { detached: true, stdio: 'ignore' }).unref();
+  }
 }
 
 /* ---------- 引数 ---------- */
@@ -151,6 +163,31 @@ function listDocs() {
   return out.sort((a, b) => a.localeCompare(b, 'ja'));
 }
 
+/* 「すべて表示」で見ないフォルダ。'.' で始まるもの（.git・.review など）も常に飛ばす（アプリの files.rs と同じ） */
+const SKIP_ALL = new Set(['node_modules', 'review']);
+
+/** 「すべて表示」の一覧。表に無いファイルと、空のフォルダ（出すものが1つも無いフォルダ）も集める */
+function listAll() {
+  const l = { files: [], dirs: [], truncated: false };
+  const rel = (full) => path.relative(root, full).split(path.sep).join('/');
+  (function walk(dir) {
+    let any = false;
+    let entries;
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return false; }
+    for (const e of entries) {
+      if (l.files.length + l.dirs.length >= LIST_LIMIT) { l.truncated = true; return true; }
+      if (e.name.startsWith('.') || SKIP_ALL.has(e.name)) continue;
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) {
+        if (!walk(full)) l.dirs.push(rel(full));
+      } else l.files.push(rel(full));
+      any = true;
+    }
+    return any;
+  })(root);
+  return l;
+}
+
 /* 指摘ファイルは MD と同じ階層の .review/ に置く（'.' 始まりなので走査の対象にもならない）。
  * 以前は review/ に置いていた。そちらにしか無ければそちらを読み、書くときに .review/ へ移して review/ 側を消す。 */
 const jsonIn = (rel, dir) => {
@@ -213,7 +250,7 @@ function writeLock(port) {
  * ここで決めるのはファイルの扱い（fs）と、この画面での URL の形だけ。 */
 const statOf = (p) => (fs.existsSync(p) ? fs.statSync(p).mtimeMs : 0);
 const io = {
-  listDocs: () => listDocs(),
+  listDocs: (all) => (all ? listAll() : listDocs()),
   readMd: (rel) => {
     const abs = path.join(root, rel);
     const buf = fs.readFileSync(abs);
@@ -255,6 +292,11 @@ const io = {
     const abs = path.resolve(root, rel);
     if (!abs.startsWith(root + path.sep) || !fs.existsSync(abs)) throw new Error(`開けません: ${rel}`);
     openWithDefaultApp(abs);
+  },
+  revealFile: (rel) => {
+    const abs = path.resolve(root, rel);
+    if (!abs.startsWith(root + path.sep) || !fs.existsSync(abs)) throw new Error(`開けません: ${rel}`);
+    revealInExplorer(abs);
   },
 };
 
@@ -345,9 +387,8 @@ const server = http.createServer((req, res) => {
 
   if (url.pathname === '/' && req.method === 'GET') {
     return (async () => {
-      const all = await store.listDocs();
       const rel = url.searchParams.get('doc');
-      const pick = rel && all.includes(rel) && isReviewable(rel) ? rel : await store.defaultDoc();
+      const pick = (await store.canShow(rel)) ? rel : await store.defaultDoc();
       const html = pick
         ? await store.renderPage(pick, templates())
         : '<p style="font-family:sans-serif;padding:40px">開けるファイル（MD・テキスト・画像）が見つかりません</p>';

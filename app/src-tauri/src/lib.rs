@@ -166,12 +166,31 @@ fn close_all(state: State<AppState>) {
 }
 
 #[tauri::command]
-fn list_md(state: State<AppState>, tab: String) -> Result<Vec<String>, String> {
+fn list_md(state: State<AppState>, tab: String, all: Option<bool>) -> Result<files::Listing, String> {
     let (root, kind, doc) = state.target(&tab)?;
     Ok(match kind {
-        Kind::Dir => files::list_md(&root),
-        Kind::File => doc.into_iter().filter(|d| root.join(d).is_file()).collect(),
+        Kind::Dir if all.unwrap_or(false) => files::list_all(&root),
+        Kind::Dir => files::Listing { files: files::list_md(&root), ..Default::default() },
+        Kind::File => files::Listing { files: doc.into_iter().filter(|d| root.join(d).is_file()).collect(), ..Default::default() },
     })
+}
+
+/// エクスプローラーで、そのファイルを選んだ状態でフォルダを開く（ファイル自体は開かない。実行もしない）
+#[tauri::command]
+fn reveal_file(state: State<AppState>, tab: String, rel: String) -> Result<(), String> {
+    let (root, _, _) = state.target(&tab)?;
+    let p = files::resolve(&root, &rel)?;
+    if !p.exists() {
+        return Err(format!("見つかりません: {rel}"));
+    }
+    let mut cmd = std::process::Command::new("explorer.exe");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // explorer は /select,"<パス>" の形でないと、空白を含むパスを正しく受け取れない（Windows のパスに " は使えない）
+        cmd.raw_arg(format!("/select,\"{}\"", p.display()));
+    }
+    cmd.spawn().map(|_| ()).map_err(|e| format!("エクスプローラーを開けません: {e}"))
 }
 
 #[tauri::command]
@@ -383,6 +402,10 @@ fn start_watch(app: &AppHandle, tab: &str, root: &Path, kind: Kind, doc: Option<
                     EventKind::Create(_) | EventKind::Remove(_) | EventKind::Modify(notify::event::ModifyKind::Name(_))
                 );
                 for p in &ev.paths {
+                    // 「すべて表示」のツリーのため、表に無いファイルやフォルダの追加・削除でもツリーを作り直す
+                    if structural && kind == Kind::Dir && shown_in_all(&root, p) {
+                        tree = true;
+                    }
                     if let Some((rel, is_doc)) = classify(&root, p) {
                         if kind == Kind::File && doc.as_deref() != Some(rel.as_str()) {
                             continue;
@@ -400,6 +423,14 @@ fn start_watch(app: &AppHandle, tab: &str, root: &Path, kind: Kind, doc: Option<
         }
     });
     Ok(w)
+}
+
+/// 「すべて表示」のツリーに出る場所か（'.' 始まり・node_modules・review の下は出ない）
+fn shown_in_all(root: &Path, p: &Path) -> bool {
+    match files::to_rel(root, p) {
+        Some(rel) if !rel.is_empty() => rel.split('/').all(|s| !files::skipped_all(s)),
+        _ => false,
+    }
 }
 
 /// 変更されたパスを、対応する MD の相対パスにする。(rel, MD そのものか)
@@ -559,6 +590,7 @@ pub fn run() {
             stat_docs,
             open_file,
             open_external,
+            reveal_file,
             initial_targets,
             get_settings,
             set_settings,

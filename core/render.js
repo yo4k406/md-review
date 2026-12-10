@@ -155,6 +155,18 @@ export function renderExternal(rel, icon) {
 </div>`;
 }
 
+/** 表に無いファイル（「すべて表示」で出たもの）。中身は出さず、エクスプローラーで場所を開くボタンだけ。指摘は書けない */
+export function renderOther(rel) {
+  const name = rel.split('/').pop();
+  return `<div class="ext-file other-file">
+  <span class="ico ico-md ext-icon"></span>
+  <div class="ext-name">${esc(name)}</div>
+  <div class="ext-path">${esc(rel)}</div>
+  <button type="button" id="reveal">エクスプローラーで場所を開く</button>
+  <p class="ext-note">このファイルはこの画面では表示できず、指摘も書けません。ボタンでエクスプローラーが開き、このファイルが選ばれた状態になります（ファイル自体は開きません）。</p>
+</div>`;
+}
+
 /** 画像ファイル1枚。段落は無いので指摘は「ファイル全体」だけ */
 export function renderImage(rel, mediaUrl) {
   const name = rel.split('/').pop();

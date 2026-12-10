@@ -129,18 +129,20 @@
     saveDirs();
   })();
 
-  function buildTree(list) {
+  /** dirs は空のフォルダ（「すべて表示」のときだけ）。ファイルが無くてもフォルダとして出す */
+  function buildTree(list, dirs = []) {
     const root = { path: '', dirs: new Map(), files: [] };
-    for (const d of list) {
-      const segs = d.rel.split('/');
+    const walk = (segs) => {
       let node = root;
-      for (const seg of segs.slice(0, -1)) {
+      for (const seg of segs) {
         if (!node.dirs.has(seg))
           node.dirs.set(seg, { path: node.path ? node.path + '/' + seg : seg, dirs: new Map(), files: [] });
         node = node.dirs.get(seg);
       }
-      node.files.push(d);
-    }
+      return node;
+    };
+    for (const d of list) walk(d.rel.split('/').slice(0, -1)).files.push(d);
+    for (const p of dirs) walk(p.split('/'));
     return root;
   }
 
@@ -156,21 +158,17 @@
     for (const f of node.files) {
       const pad = `padding-left:${depth * 12 + 8}px`;
       const badge = f.total ? `<span class="n ${f.open ? '' : 'done'}">${f.open || '✓'}</span>` : '';
-      // Word・Excel・draw.io などは、押すと既定のアプリで開き、本文にはファイル名だけを出す（↗ の印）。
+      // Word・Excel・draw.io などは、本文にファイル名と「既定のアプリで開く」ボタンだけを出す（押しただけでは開かない）。
       // アプリでは既定のアプリのアイコンを出す（取れなければ共通のアイコンに戻す）
-      if (f.kind === 'external') {
-        const ico = f.icon
+      const ico =
+        f.kind === 'external' && f.icon
           ? `<img class="ico-app" src="${esc(f.icon)}" alt="">`
-          : '<span class="ico ico-ext"></span>';
-        html += `<a class="nav-item ext ${f.rel === DOC ? 'on' : ''}" href="/?doc=${encodeURIComponent(f.rel)}" data-open="${esc(f.rel)}"
-          style="${pad}">${ico}<span class="nm" title="${esc(f.rel)}（既定のアプリで開く）">${esc(f.name)}</span>${badge}<span class="ext-mark">↗</span></a>`;
-        continue;
-      }
-      const ico = f.kind === 'image' ? 'ico-img' : f.kind === 'text' ? 'ico-txt' : 'ico-md';
-      html += `<a class="nav-item ${f.rel === DOC ? 'on' : ''}" href="/?doc=${encodeURIComponent(f.rel)}"
-        style="${pad}"><span class="ico ${ico}"></span><span class="nm" title="${esc(f.rel)}">${esc(f.name)}</span>${badge}</a>`;
+          : `<span class="ico ${{ image: 'ico-img', text: 'ico-txt', external: 'ico-ext', other: 'ico-other' }[f.kind] || 'ico-md'}"></span>`;
+      html += `<a class="nav-item ${f.kind === 'other' ? 'other' : ''} ${f.rel === DOC ? 'on' : ''}" href="/?doc=${encodeURIComponent(f.rel)}"
+        style="${pad}">${ico}<span class="nm" title="${esc(f.rel)}">${esc(f.name)}</span>${badge}</a>`;
     }
-    for (const [name, child] of node.dirs) {
+    // 空のフォルダは後から足すので、名前順に並べ直す
+    for (const [name, child] of [...node.dirs].sort((a, b) => a[0].localeCompare(b[0], 'ja'))) {
       const n = sumOpen(child);
       html += `<details class="nav-folder" data-path="${esc(child.path)}"${openDirs.has(child.path) ? ' open' : ''}>
         <summary style="padding-left:${depth * 12 + 6}px"><span class="ico ico-dir"></span><span class="nm" title="${esc(child.path)}">${esc(name)}</span>${
@@ -189,14 +187,6 @@
         img.replaceWith(s);
       }, { once: true })
     );
-    // 既定のアプリで開いてから、本文をそのファイル（ファイル名と指摘だけの画面）に切り替える
-    $$('#doc-list .nav-item.ext').forEach((a) =>
-      a.addEventListener('click', async (e) => {
-        e.preventDefault();
-        await openExternal(a.dataset.open);
-        location.href = a.getAttribute('href');
-      })
-    );
     $$('#doc-list .nav-folder').forEach((el) =>
       el.addEventListener('toggle', () => {
         el.open ? openDirs.add(el.dataset.path) : openDirs.delete(el.dataset.path);
@@ -212,9 +202,21 @@
 
   let docsHtml = null; // 直前のツリーHTML。同じなら描き直さない（scrollTop が 0 に戻るため）
 
+  /* 「すべて表示」：表に無い拡張子のファイルと空のフォルダも出す。アプリではフォルダごとに覚える */
+  let showAll = localStorage.getItem('mdreview.showAll') === '1';
+  $('#show-all').checked = showAll;
+  $('#show-all').addEventListener('change', (e) => {
+    showAll = e.target.checked;
+    showAll ? localStorage.setItem('mdreview.showAll', '1') : localStorage.removeItem('mdreview.showAll');
+    pullDocs();
+  });
+
   async function pullDocs() {
-    const { docs } = await (await fetch('/api/docs')).json();
-    const html = treeHtml(buildTree(docs)) || '<p class="empty">該当なし</p>';
+    const { docs, dirs = [], truncated, limit } = await (await fetch('/api/docs' + (showAll ? '?all=1' : ''))).json();
+    const trunc = $('#nav-trunc');
+    trunc.hidden = !truncated;
+    if (truncated) trunc.textContent = `ファイルが多いため、最初の ${limit} 件だけ表示しています`;
+    const html = treeHtml(buildTree(docs, dirs)) || '<p class="empty">該当なし</p>';
     if (html !== docsHtml) {
       docsHtml = html;
       const box = $('#doc-list');
@@ -875,7 +877,15 @@
 
   // 画像・Office などには段落が無いので、段落・語句への指摘の案内は出さない
   if ($('#doc .img-file')) $('.bar .hint').textContent = '画像への指摘：右の「＋ このファイル全体に指摘」';
-  if ($('#doc .ext-file')) {
+  if ($('#doc .other-file')) {
+    // 表に無いファイル（「すべて表示」で出たもの）は指摘を書けない。エクスプローラーで場所を開くだけ
+    $('.bar .hint').textContent = 'このファイルには指摘を書けません';
+    $('#doc-add').hidden = true;
+    $('#reveal').addEventListener('click', async () => {
+      const r = await fetch('/api/reveal?doc=' + encodeURIComponent(DOC), { method: 'POST' });
+      if (!r.ok) alert((await r.json().catch(() => ({}))).error || '開けませんでした');
+    });
+  } else if ($('#doc .ext-file')) {
     $('.bar .hint').textContent = 'Office などへの指摘：右の「＋ このファイル全体に指摘」';
     $('#ext-open').addEventListener('click', () => openExternal(DOC));
   }

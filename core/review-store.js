@@ -3,19 +3,22 @@
  * スキル（Node の HTTP サーバ）とデスクトップ版（WebView2 の中の JS）の両方で使う。Node の API には依存しない。
  *
  * ファイルの扱いは環境ごとに違うので、呼び出し側から io として受け取る。
- *   io.listDocs()                       → [rel]（ツリーに出すファイルすべて。種類は core/kinds.js。並びは問わない）
+ *   io.listDocs(all)                    → [rel] か { files: [rel], dirs: [rel], truncated }（並びは問わない。ここで並べる）
+ *        all が偽なら表（core/kinds.js）にある拡張子だけ。真なら「すべて表示」：表に無いファイルと、空のフォルダ（dirs）も
+ *        （見ないフォルダは node_modules・review と '.' 始まり。件数は LIST_LIMIT まで。超えたら truncated）
  *   io.readMd(rel)                      → { text, mtime }（MD とテキスト。画像と Office などは読まない）
  *   io.readComments(rels)               → [{ rel, text, mtime }]（指摘ファイルがあるものだけ）
  *   io.writeComments(rel, text, expect) → { ok, mtime }
  *        text が null ならファイルを消す。今の更新時刻が expect（無ければ 0）と違えば書かずに ok: false
  *   io.statDocs(rels)                   → [{ rel, md_mtime, json_mtime }]（無いものは null か 0）
  *   io.openFile(rel)                    → 既定のアプリで開く（画像と external だけ。無ければ /api/open は 501）
+ *   io.revealFile(rel)                  → エクスプローラーでそのファイルの場所を開く（ファイル自体は開かない。無ければ /api/reveal は 501）
  *
  * 書き込みを条件付きにしているのは、Claude が JSON を直している最中に古い内容で上書きして、その変更を消さないため。
  * JSON の形式・書き戻すタイミング・ID の振り方はスキルとアプリで同じでなければならない（ここが1か所なのはそのため）。
  */
 import { splitBlocks, splitTextBlocks, relink } from './blocks.js';
-import { renderBody, renderText, renderImage, renderExternal, esc } from './render.js';
+import { renderBody, renderText, renderImage, renderExternal, renderOther, esc } from './render.js';
 import { kindOf, isReviewable, isOpenable, hasText } from './kinds.js';
 
 /** 次の指摘 ID（c-001 形式）。既存の最大の番号 + 1 */
@@ -52,6 +55,11 @@ const parseBody = (body) => {
   try { return JSON.parse(body || '{}'); } catch { return {}; }
 };
 
+/** 「すべて表示」で一覧に出す上限。超えた分は出さない（ツリーが重くなりすぎないように） */
+export const LIST_LIMIT = 5000;
+
+const byName = (a, b) => a.localeCompare(b, 'ja');
+
 export class ReviewStore {
   /**
    * @param {object} o
@@ -79,7 +87,7 @@ export class ReviewStore {
     this.iconUrl = o.iconUrl || null;
     this.onCount = null; // (未対応の合計) => void。一覧を作るたびに呼ぶ（アプリのタブの件数表示）
     this.docs = new Map(); // rel -> {blocks, comments, version, mtime, jsonMtime}
-    this.all = null; // listDocs のキャッシュ（onTreeChanged で捨てる）
+    this.lists = new Map(); // all(true/false) -> { files, dirs, truncated }。onTreeChanged で捨てる
     this.lastStat = 0;
     this.queue = Promise.resolve(); // 状態を変える処理は1本ずつ
   }
@@ -92,14 +100,36 @@ export class ReviewStore {
   }
 
   /* ---------- 一覧 ---------- */
-  async listDocs() {
-    if (!this.all) this.all = (await this.io.listDocs()).slice().sort((a, b) => a.localeCompare(b, 'ja'));
-    return this.all;
+  /** ツリーに出すもの。all が真なら「すべて表示」（表に無いファイルと空のフォルダも） */
+  async listing(all = false) {
+    all = !!all;
+    if (!this.lists.has(all)) {
+      const r = await this.io.listDocs(all);
+      const l = Array.isArray(r) ? { files: r, dirs: [], truncated: false } : r;
+      this.lists.set(all, {
+        files: l.files.slice().sort(byName),
+        dirs: all ? (l.dirs || []).slice().sort(byName) : [],
+        truncated: !!l.truncated,
+      });
+    }
+    return this.lists.get(all);
   }
 
-  /** ツリーに出すファイルの追加・削除・改名があったとき */
+  /** 表にある拡張子のファイル（MD・テキスト・画像・Office など） */
+  async listDocs() {
+    return (await this.listing(false)).files;
+  }
+
+  /** レビュー画面に出せるか。表に無いファイルは「すべて表示」の一覧にあるときだけ */
+  async canShow(rel) {
+    if (!rel) return false;
+    if (kindOf(rel)) return (await this.listDocs()).includes(rel);
+    return (await this.listing(true)).files.includes(rel);
+  }
+
+  /** ツリーに出すファイル・フォルダの追加・削除・改名があったとき */
   onTreeChanged() {
-    this.all = null;
+    this.lists.clear();
   }
 
   async defaultDoc() {
@@ -109,8 +139,8 @@ export class ReviewStore {
     return all.find((r) => kindOf(r) === 'md') || all.find((r) => kindOf(r) === 'text' || kindOf(r) === 'image') || null;
   }
 
-  async docIndex() {
-    const all = await this.listDocs();
+  async docIndex(showAll = false) {
+    const all = (await this.listing(showAll)).files;
     // 開いていないファイルの指摘は、あるものだけをまとめて読む
     const want = all.filter((r) => !this.docs.has(r) && isReviewable(r));
     const files = new Map((want.length ? await this.io.readComments(want) : []).map((r) => [r.rel, r]));
@@ -119,7 +149,7 @@ export class ReviewStore {
       const i = rel.lastIndexOf('/');
       return {
         rel,
-        kind: kindOf(rel),
+        kind: kindOf(rel) || 'other',
         ...(this.#icon(rel) ? { icon: this.#icon(rel) } : {}),
         dir: i < 0 ? '' : rel.slice(0, i),
         name: i < 0 ? rel : rel.slice(i + 1),
@@ -258,10 +288,30 @@ export class ReviewStore {
   }
 
   async #handle(url, method, body) {
-    if (url.pathname === '/api/docs') return [200, { root: this.root, docs: await this.docIndex() }];
+    if (url.pathname === '/api/docs') {
+      if (url.searchParams.get('all') !== '1') return [200, { root: this.root, docs: await this.docIndex() }];
+      const { dirs, truncated } = await this.listing(true);
+      return [200, { root: this.root, docs: await this.docIndex(true), dirs, truncated, limit: LIST_LIMIT }];
+    }
 
     const rel = url.searchParams.get('doc');
-    if (!rel || !(await this.listDocs()).includes(rel)) return [400, { error: 'doc を指定してください' }];
+    if (!(await this.canShow(rel))) return [400, { error: 'doc を指定してください' }];
+
+    // エクスプローラーでそのファイルの場所を開く（ファイル自体は開かない。実行もしない）
+    if (url.pathname === '/api/reveal' && method === 'POST') {
+      if (!this.io.revealFile) return [501, { error: 'この環境では開けません' }];
+      try {
+        await this.io.revealFile(rel);
+        return [200, { ok: true }];
+      } catch (e) {
+        return [500, { error: String(e?.message || e) }];
+      }
+    }
+    // 表に無いファイル（「すべて表示」で出たもの）は、ファイル名を出すだけ。指摘は書けない
+    if (!kindOf(rel)) {
+      if (url.pathname === '/api/state' && method === 'GET') return [200, { version: 0, comments: [], blocks: 0 }];
+      return [400, { error: 'このファイルには指摘を書けません' }];
+    }
 
     // 既定のアプリで開く（Word・Excel・draw.io など。画像も）
     if (url.pathname === '/api/open' && method === 'POST') {
@@ -342,8 +392,9 @@ export class ReviewStore {
 
   /* ---------- 描画 ---------- */
   async renderBody(rel) {
-    const d = await this.ensure(rel);
     const kind = kindOf(rel);
+    if (!kind) return renderOther(rel);
+    const d = await this.ensure(rel);
     if (kind === 'text') return renderText(d.blocks);
     if (kind === 'image') return renderImage(rel, this.mediaUrl);
     if (kind === 'external') return renderExternal(rel, this.#icon(rel));

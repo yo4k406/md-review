@@ -45,10 +45,8 @@ Object.defineProperty(window, 'localStorage', { value: parentMdr.uiStorage(store
 
 /* ---------- ページの組み立て ---------- */
 const params = new URLSearchParams(location.search);
-const all = await store.listDocs();
 const asked = params.get('doc');
-const { isReviewable } = await import('../core/kinds.js');
-const rel = asked && all.includes(asked) && isReviewable(asked) ? asked : await store.defaultDoc();
+const rel = (await store.canShow(asked)) ? asked : await store.defaultDoc();
 if (rel) parentMdr.docShown(tab, rel); // タブの復元で、このファイルを開き直せるように
 
 // テンプレートはシェルが起動時に読んで持っている（shell.js の loadTemplates）

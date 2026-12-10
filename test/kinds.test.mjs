@@ -151,3 +151,35 @@ test('store: Office などしか無いフォルダでは、最初に出すファ
   const s = new ReviewStore({ root: 'R', io: f.io, marked, mediaUrl: (r) => '/media/' + r });
   assert.equal(await s.defaultDoc(), null);
 });
+
+test('store: 「すべて表示」では表に無いファイルと空のフォルダも返す。表に無いファイルは表示だけで、指摘は書けない', async () => {
+  const revealed = [];
+  const io = {
+    listDocs: async (all) =>
+      all ? { files: ['a.md', 'src/x.js', 'tool.exe'], dirs: ['empty', 'src/sub'], truncated: false } : ['a.md'],
+    readMd: async () => ({ text: '# a\n', mtime: 1 }),
+    readComments: async () => [],
+    writeComments: async () => ({ ok: true, mtime: 1 }),
+    statDocs: async (rels) => rels.map((rel) => ({ rel, md_mtime: 1, json_mtime: 0 })),
+    revealFile: async (rel) => { revealed.push(rel); },
+  };
+  const s = new ReviewStore({ root: 'R', io, marked, mediaUrl: (r) => '/media/' + r });
+
+  // オフ（今まで通り）の応答には dirs などを足さない（旧版との比較テストのため）
+  const [, off] = await api(s, '/api/docs');
+  assert.deepEqual(Object.keys(off), ['root', 'docs']);
+  assert.deepEqual(off.docs.map((d) => d.rel), ['a.md']);
+
+  const [, on] = await api(s, '/api/docs?all=1');
+  assert.deepEqual(on.docs.map((d) => [d.rel, d.kind]), [['a.md', 'md'], ['src/x.js', 'other'], ['tool.exe', 'other']]);
+  assert.deepEqual(on.dirs, ['empty', 'src/sub']);
+  assert.equal(on.truncated, false);
+
+  assert.deepEqual((await api(s, '/api/state?doc=src/x.js'))[1], { version: 0, comments: [], blocks: 0 });
+  assert.equal((await api(s, '/api/comments?doc=src/x.js', 'POST', { scope: 'doc', body: 'x' }))[0], 400);
+  assert.equal((await api(s, '/api/open?doc=tool.exe', 'POST'))[0], 400); // 既定のアプリでは開かない（実行させない）
+  assert.match(await s.renderBody('tool.exe'), /id="reveal"/);
+  assert.equal((await api(s, '/api/reveal?doc=tool.exe', 'POST'))[0], 200);
+  assert.equal((await api(s, '/api/reveal?doc=../x.exe', 'POST'))[0], 400); // 一覧に無いもの
+  assert.deepEqual(revealed, ['tool.exe']);
+});

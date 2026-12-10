@@ -10,6 +10,23 @@ pub fn skipped(name: &str) -> bool {
     name.starts_with('.') || SKIP.contains(&name)
 }
 
+/// 「すべて表示」のときに走査しないフォルダ。'.' で始まるもの（.git・.review など）も常に飛ばす
+pub const SKIP_ALL: [&str; 2] = ["node_modules", "review"];
+
+pub fn skipped_all(name: &str) -> bool {
+    name.starts_with('.') || SKIP_ALL.contains(&name)
+}
+
+/// 「すべて表示」で一覧に出す上限（core/review-store.js の LIST_LIMIT と同じ）
+pub const LIST_LIMIT: usize = 5000;
+
+#[derive(serde::Serialize, Default)]
+pub struct Listing {
+    pub files: Vec<String>,
+    pub dirs: Vec<String>, // 空のフォルダ（「すべて表示」のときだけ）
+    pub truncated: bool,
+}
+
 pub fn is_md(name: &str) -> bool {
     name.to_lowercase().ends_with(".md")
 }
@@ -108,6 +125,42 @@ pub fn list_md(root: &Path) -> Vec<String> {
     let mut out = Vec::new();
     walk(root, root, &mut out);
     out
+}
+
+/// 「すべて表示」の一覧。表に無いファイルと、空のフォルダ（ツリーに出すものが1つも無いフォルダ）も集める
+pub fn list_all(root: &Path) -> Listing {
+    let mut l = Listing::default();
+    walk_all(root, root, &mut l);
+    l
+}
+
+/// 戻り値は、このフォルダの下に何か1つでも出したか
+fn walk_all(root: &Path, dir: &Path, l: &mut Listing) -> bool {
+    let Ok(rd) = std::fs::read_dir(dir) else { return false };
+    let mut any = false;
+    for e in rd.flatten() {
+        if l.files.len() + l.dirs.len() >= LIST_LIMIT {
+            l.truncated = true;
+            return true;
+        }
+        let name = e.file_name().to_string_lossy().into_owned();
+        if skipped_all(&name) {
+            continue;
+        }
+        let Ok(ft) = e.file_type() else { continue };
+        let full = e.path();
+        let Some(rel) = to_rel(root, &full) else { continue };
+        if ft.is_dir() {
+            if !walk_all(root, &full, l) {
+                l.dirs.push(rel);
+            }
+            any = true;
+        } else {
+            l.files.push(rel);
+            any = true;
+        }
+    }
+    any
 }
 
 fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) {
@@ -244,6 +297,26 @@ mod tests {
         assert_eq!(source_of_comments("a.txt.comments.json").as_deref(), Some("a.txt"));
         assert_eq!(source_of_comments("v1.2.comments.json").as_deref(), Some("v1.2.md"));
         assert_eq!(source_of_comments("表.xlsx.comments.json").as_deref(), Some("表.xlsx"));
+    }
+
+    #[test]
+    fn list_all_includes_others_and_empty_dirs() {
+        let root = std::env::temp_dir().join(format!("mdr-all-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for d in ["src", "empty/inner", ".git/objects", "node_modules/x", "only-dot"] {
+            std::fs::create_dir_all(root.join(d)).unwrap();
+        }
+        for f in ["a.md", "src/x.js", "tool.exe", ".env", ".git/objects/o", "node_modules/x/i.js", "only-dot/.keep"] {
+            std::fs::write(root.join(f), "x").unwrap();
+        }
+        let mut l = list_all(&root);
+        l.files.sort();
+        l.dirs.sort();
+        assert_eq!(l.files, vec!["a.md", "src/x.js", "tool.exe"]);
+        assert_eq!(l.dirs, vec!["empty/inner", "only-dot"]);
+        assert!(!l.truncated);
+        assert_eq!(list_md(&root), vec!["a.md"]);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

@@ -20,8 +20,10 @@
     <div class="nav-head">
       <div class="nav-label">対象ディレクトリ</div>
       <span id="nav-root" title="{{ROOT}}">{{ROOT}}</span>
+      <label class="nav-all" title="表に無い拡張子のファイルと、空のフォルダも出す（. で始まるもの・node_modules は出さない）"><input type="checkbox" id="show-all"> すべて表示</label>
     </div>
     <div id="doc-list"></div>
+    <div class="nav-trunc" id="nav-trunc" hidden></div>
     <div class="nav-split" id="nav-split" hidden title="ドラッグで高さを変える（ダブルクリックで自動）"></div>
     <div id="outline" hidden>
       <div class="nav-sub"><span class="ico ico-md"></span><span id="outline-doc"></span></div>
