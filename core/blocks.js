@@ -147,8 +147,14 @@ export function relink(comments, blocks) {
   }
 
   return comments.map((c) => {
-    const a = c.anchor || {};
     const out = { ...c };
+    // ファイル全体への指摘は、どのブロックにも紐づけない（MD を直しても追いかける必要がない）
+    if (c.scope === 'doc') {
+      out.blockIndex = null;
+      out.match = { how: 'doc', score: 1 };
+      return out;
+    }
+    const a = c.anchor || {};
 
     // 1) 完全一致（同じハッシュが複数あるときは元の位置に近い方）
     const exact = byHash.get(a.hash);

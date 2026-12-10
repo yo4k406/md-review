@@ -8,7 +8,7 @@
   let comments = [];
   let filter = 'open';
   let version = null;
-  let pending = null; // {blockIndex, quote}
+  let pending = null; // {blockIndex, quote} か、ファイル全体なら {scope: 'doc'}
   let draftId = null; // いま開いている入力欄の下書きキー
 
   /* ---------- 書きかけの保持 ----------
@@ -26,8 +26,10 @@
   /** 書きかけが残っている段落の ＋ を目立たせる（残っていても気づけないと意味がない） */
   function markDrafts() {
     const ids = Object.keys(readDrafts()).filter((k) => k.startsWith(DOC + '\u0000'));
-    const has = new Set(ids.map((k) => Number(k.split('\u0000')[1])));
+    const keys = ids.map((k) => k.split('\u0000')[1]);
+    const has = new Set(keys.map(Number));
     blocks.forEach((el, i) => el.classList.toggle('has-draft', has.has(i)));
+    $('#doc-add').classList.toggle('has-draft', keys.includes('doc'));
   }
 
   const blocks = $$('.blk');
@@ -77,7 +79,10 @@
       highlight(el, cs);
     });
 
-    const shown = live.filter((c) => filter === 'all' || c.status === filter);
+    // ファイル全体への指摘を先に並べる（どの段落にも付いていないので、本文の順に混ぜると埋もれる）
+    const shown = live
+      .filter((c) => filter === 'all' || c.status === filter)
+      .sort((a, b) => (b.scope === 'doc') - (a.scope === 'doc'));
     $('#list').innerHTML = shown.length ? shown.map(card).join('') : '<p class="empty">この分類の指摘はありません</p>';
     $('#orphans').hidden = !orphans.length;
     $('#orphan-list').innerHTML = orphans.map(card).join('');
@@ -92,7 +97,7 @@
   }
 
   function card(c) {
-    const how = { exact: '', neighbor: '前後から復元', fuzzy: '類似で追従', orphan: '紐づけ切れ' }[c.match.how];
+    const how = { exact: '', neighbor: '前後から復元', fuzzy: '類似で追従', orphan: '紐づけ切れ', doc: 'ファイル全体' }[c.match.how];
     return `<div class="cmt ${c.status}" data-id="${c.id}" data-blk="${c.blockIndex ?? ''}">
       <div class="meta"><span>${c.id}</span>${how ? `<span class="how ${c.match.how}">${how}</span>` : ''}</div>
       ${c.quote ? `<div class="quote">${esc(c.quote)}</div>` : ''}
@@ -256,8 +261,9 @@
   }
 
   /* ---------- 入力 ---------- */
+  /** @param blockIndex 段落の番号。ファイル全体への指摘なら 'doc' */
   function openComposer(blockIndex, quote, rect) {
-    pending = { blockIndex, quote };
+    pending = blockIndex === 'doc' ? { scope: 'doc' } : { blockIndex, quote };
     draftId = keyOf(blockIndex, quote);
     const qEl = $('#composer-quote');
     qEl.hidden = !quote;
@@ -290,6 +296,10 @@
   }
 
   /* ---------- イベント ---------- */
+  $('#doc-add').addEventListener('click', (e) => {
+    e.stopPropagation();
+    openComposer('doc', null, e.currentTarget.getBoundingClientRect());
+  });
   blocks.forEach((el, idx) => {
     $('.blk-add', el).addEventListener('click', (e) => {
       e.stopPropagation();

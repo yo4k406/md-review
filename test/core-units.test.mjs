@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { sha1 } from '../core/sha1.js';
 import { join, dirname } from '../core/posix-path.js';
+import { splitBlocks, relink } from '../core/blocks.js';
 
 const nodeSha1 = (s) => crypto.createHash('sha1').update(s).digest('hex');
 
@@ -44,4 +45,17 @@ test('posix-path: dirname は path.posix.dirname と同じ', () => {
   for (const p of ['a.md', 'a/b.md', 'a/b/c.md', '日本語/子.md', 'a/', '/a.md', '', 'a//b.md']) {
     assert.equal(dirname(p), path.posix.dirname(p), JSON.stringify(p));
   }
+});
+
+test('relink: ファイル全体への指摘（scope: "doc"）は紐づけずにそのまま残す', () => {
+  const blocks = splitBlocks('# 見出し\n\n本文。\n');
+  const [doc, gone] = relink(
+    [
+      { id: 'c-001', scope: 'doc', body: '全体', anchor: null },
+      { id: 'c-002', body: '段落', anchor: { hash: 'nope', content: 'まったく違う文章が書かれていた段落' } },
+    ],
+    blocks
+  );
+  assert.deepEqual([doc.match.how, doc.blockIndex, doc.anchor], ['doc', null, null]);
+  assert.equal(gone.match.how, 'orphan'); // 段落への指摘はこれまでどおり
 });

@@ -255,6 +255,22 @@ export class ReviewStore {
 
     if (url.pathname === '/api/comments' && method === 'POST') {
       const data = parseBody(body);
+      if (data.scope === 'doc') {
+        // ファイル全体への指摘。アンカーは持たない
+        return this.#mutate(rel, (d) => {
+          const c = {
+            id: nextId(d.comments),
+            scope: 'doc',
+            body: String(data.body || '').trim(),
+            quote: null,
+            status: 'open',
+            created: new Date().toISOString(),
+            anchor: null,
+          };
+          d.comments.push({ ...c, blockIndex: null, match: { how: 'doc', score: 1 } });
+          return [200, c];
+        });
+      }
       return this.#mutate(rel, (d) => {
         const b = d.blocks[data.blockIndex];
         if (!b) return [400, { error: 'unknown block' }];

@@ -118,3 +118,26 @@ test('review-store: 一覧は件数を数え、知らない doc は 400', async 
   assert.equal(count, 1);
   assert.equal((await api(s, '/api/state?doc=nope.md'))[0], 400);
 });
+
+test('review-store: ファイル全体への指摘（scope: "doc"）はアンカーなしで保存し、MD を直しても残る', async () => {
+  const f = fakeFs({ 'a.md': MD });
+  const s = make(f);
+  const [st, c] = await api(s, '/api/comments' + q, 'POST', { scope: 'doc', body: '全体的に用語を揃えたい', blockIndex: 1, quote: '無視される' });
+  assert.equal(st, 200);
+  assert.deepEqual([c.id, c.scope, c.anchor, c.quote], ['c-001', 'doc', null, null]);
+  const saved = f.json('a.md').comments[0];
+  assert.deepEqual([saved.scope, saved.anchor], ['doc', null]);
+
+  // MD をすっかり書き換えても、紐づけ切れ（orphan）にならない
+  f.writeMd('a.md', '# 別の見出し\n\nまったく別の本文。\n');
+  await s.refresh(['a.md']);
+  const [, state] = await api(s, '/api/state' + q);
+  assert.deepEqual([state.comments[0].match.how, state.comments[0].blockIndex], ['doc', null]);
+  assert.equal(f.json('a.md').comments[0].anchor, null); // 書き戻しでもアンカーを作らない
+
+  // 段落への指摘と同じく、状態を変えられ、件数にも数える
+  await api(s, `/api/comments/c-001${q}`, 'PATCH', { status: 'applied', reply: '揃えた' });
+  assert.equal(f.json('a.md').comments[0].status, 'applied');
+  const [, d] = await api(s, '/api/docs');
+  assert.deepEqual([d.docs[0].open, d.docs[0].total], [0, 1]);
+});
