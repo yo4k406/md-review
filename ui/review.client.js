@@ -813,7 +813,7 @@
     if (!src) {
       // 未インストール。図は出せないが、何が起きているかは伝える
       for (const code of targets) {
-        wrapDiagram(code.closest('pre'), null, 'mermaid が入っていません。スキルのフォルダで npm install mermaid を実行してください。');
+        wrapDiagram(code.closest('pre'), null, 'mermaid が見つかりません（スキルの scripts/vendor/mermaid がありません）。');
       }
       return;
     }

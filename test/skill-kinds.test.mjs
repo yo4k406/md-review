@@ -78,3 +78,43 @@ test('skill: Word などを直接渡すと、既定のアプリで開いて終�
   assert.match(text, /既定のアプリで開きました/);
   assert.doesNotMatch(text, /localhost/);
 });
+
+test('skill: node_modules なしで、scripts/vendor/ の marked と mermaid を使い、「すべて表示」とエクスプローラーで場所を開くが動く', async () => {
+  // 発行したスキルを、"type": "module" の JS プロジェクトの中（.claude/skills/）に置いても動くこと
+  const proj = path.join(TMP, 'proj');
+  fs.mkdirSync(path.join(proj, '.claude', 'skills'), { recursive: true });
+  fs.writeFileSync(path.join(proj, 'package.json'), '{ "type": "module" }');
+  const skill = path.join(proj, '.claude', 'skills', 'md-review');
+  fs.cpSync(NEW_SKILL, skill, { recursive: true });
+  assert.ok(!fs.existsSync(path.join(skill, 'node_modules')));
+
+  const dir = path.join(TMP, 'all');
+  fs.mkdirSync(path.join(dir, 'empty'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'a.md'), '# a\n\n```mermaid\ngraph TD; A-->B\n```\n');
+  fs.writeFileSync(path.join(dir, 'tool kit.exe'), 'x');
+
+  const child = spawn(process.execPath, [path.join(skill, 'scripts', 'review.js'), dir, '5660', '--browser'], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, MD_REVIEW_NO_OPEN: '1' },
+  });
+  const out = { text: '' };
+  child.stdout.on('data', (d) => (out.text += d));
+  child.stderr.on('data', (d) => (out.text += d));
+  try {
+    for (let i = 0; i < 60 && !/localhost:(\d+)/.test(out.text); i++) await new Promise((r) => setTimeout(r, 250));
+    const base = 'http://localhost:' + out.text.match(/localhost:(\d+)/)[1];
+    assert.match(out.text, /Mermaid:\s+有効/);
+    assert.doesNotMatch(out.text, /MODULE_TYPELESS_PACKAGE_JSON/); // 形式を決める package.json が効いている
+    assert.equal((await fetch(base + '/vendor/mermaid/mermaid.esm.min.mjs')).status, 200);
+
+    const all = await (await fetch(base + '/api/docs?all=1')).json();
+    assert.deepEqual(all.docs.map((d) => [d.rel, d.kind]), [['a.md', 'md'], ['tool kit.exe', 'other']]);
+    assert.deepEqual(all.dirs, ['empty']);
+    assert.equal((await fetch(base + '/api/reveal?doc=' + encodeURIComponent('tool kit.exe'), { method: 'POST' })).status, 200);
+    await new Promise((r) => setTimeout(r, 100));
+    assert.match(out.text, /\[場所を開く\] .*tool kit\.exe/);
+  } finally {
+    child.kill();
+    fs.rmSync(lockOf(path.resolve(dir)), { force: true });
+  }
+});

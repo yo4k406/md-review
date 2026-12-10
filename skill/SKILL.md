@@ -38,8 +38,12 @@ description: マークダウンをデスクトップ版アプリ（なければ�
 |---|---|
 | `<skill>/scripts/review.js` | 起動するのはこれ1本 |
 | `<skill>/scripts/core/` | ブロック分割・指摘の紐づけ直し・本文の描画（デスクトップ版と共通） |
+| `<skill>/scripts/vendor/` | marked と mermaid（ブラウザ版で使う。デスクトップ版と同じもの。約4MB） |
 | `<skill>/templates/` | 画面（HTML / CSS / クライアントJS） |
 | `<skill>/bin/md-review.exe` | デスクトップ版アプリ（あれば）。設定は隣の `md-review-data/` |
+
+**`npm install` は要りません。** 動かすのに必要なものはすべてこのフォルダに入っています（`node_modules` はありません）。
+人に渡すときはフォルダごと渡せば動きます（`bin/md-review-data/` は自分の設定と WebView2 の作業ファイルなので、除いて渡す）。
 
 **このフォルダのファイルは手で直さないこと。** ソースはすべて `C:\Dev\md-review` にあり、
 そこで直してから `npm run publish-skill` でこのフォルダに発行する（`SKILL.md` も含む）。
@@ -149,17 +153,13 @@ Get-NetTCPConnection -LocalPort 5177 -State Listen | ForEach-Object { Stop-Proce
 
 ## Mermaid
 
-` ```mermaid ` のコードブロックを図として描きます。**mermaid が入っていなければ図は出ませんが、レビューは動きます**
-（コードブロックの位置に「入れてください」という案内が出るだけ）。
+` ```mermaid ` のコードブロックを図として描きます。mermaid は `<skill>/scripts/vendor/mermaid/` に入っています
+（ESM 版の本体と図の部品だけ。source map は入れていない。約3.6MB）。
+見つからなければ図は出ませんが、レビューは動きます（コードブロックの位置に案内が出るだけ）。
 
-```bash
-npm install mermaid --prefix "$HOME/.claude/skills/md-review"
-```
-
-- **重い。** mermaid は依存込みで **145MB / 113 パッケージ**（実コードは 13MB、残りは source map）
-- mermaid 11 は単一バンドルを廃止しているため、`node_modules/mermaid/dist/` を
+- mermaid 11 は単一バンドルを廃止しているため、`scripts/vendor/mermaid/` を
   `/vendor/mermaid/` として静的配信し、ブラウザ側から ESM で読む。**図の種類ごとにチャンクが遅延ロードされる**
-- ネットワークは不要（ローカルの `node_modules` だけで動く）
+- ネットワークは不要
 - 配色はレビュー画面のテーマ（ネイビー×琥珀）に合わせてある
 
 **指摘の紐づけには影響しません。** アンカーは MD 原文からサーバ側で作っており、
@@ -306,8 +306,7 @@ MD が元の姿に戻れば、孤立していた指摘も自動で復活しま�
 
 - **同じフォルダに2台立てない。** 指摘ファイルを奪い合って消えます。
   ロックで弾くようにしてありますが、別フォルダを指した2台は共存できます
-- `marked` を使います。無ければ `npm install marked --prefix "<skill>"`（**必須**）
-- `mermaid` は**任意**。無くても動きます（図が出ないだけ）
+- `marked` と `mermaid` は `scripts/vendor/` に入っています（`npm install` は不要）
 - `node_modules` `.git` `.claude` `review` `outputs` `dist` `build` と `.` 始まりは走査対象外
 - 指摘が0件のファイルには JSON を作りません
 - ツリーに出すのは「見られるファイル」の表にある拡張子だけです（「すべて表示」を入れたときを除く）

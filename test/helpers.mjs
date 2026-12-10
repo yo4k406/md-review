@@ -10,12 +10,12 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 /** 旧版: 共通化する前のスキル（退避コピー）。MDR_OLD_SKILL で差し替え可 */
 export const OLD_SKILL = process.env.MDR_OLD_SKILL || path.join(os.homedir(), '.claude', 'md-review.bak-20261209');
 /** 新版: このリポジトリのスキル。テストのたびに .skill-stage/ へ発行して、それを相手にする
- *  （リポジトリの中に置くので、marked などはリポジトリの node_modules から読まれる）。MDR_NEW_SKILL で差し替え可 */
+ *  （marked・mermaid は発行した scripts/vendor/ から読まれる）。MDR_NEW_SKILL で差し替え可 */
 export const NEW_SKILL = process.env.MDR_NEW_SKILL || stageSkill();
 
 function stageSkill() {
   const stage = path.join(here, '..', '.skill-stage');
-  execFileSync(process.execPath, [path.join(here, '..', 'scripts', 'publish-skill.mjs'), '--dest', stage, '--no-exe', '--no-install'], { stdio: 'ignore' });
+  execFileSync(process.execPath, [path.join(here, '..', 'scripts', 'publish-skill.mjs'), '--dest', stage, '--no-exe'], { stdio: 'ignore' });
   return stage;
 }
 

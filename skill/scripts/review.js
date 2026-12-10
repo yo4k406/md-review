@@ -112,24 +112,27 @@ if (process.platform === 'win32' && !FORCE_BROWSER && fs.existsSync(APP_EXE)) {
   process.exit(2);
 }
 
-/* ---------- marked（スキル配下 → 作業フォルダ の順に探す） ---------- */
+/* ---------- marked・mermaid ----------
+ * 発行したスキルでは scripts/vendor/ に入っている（アプリと同じもの。node_modules は要らない）。
+ * リポジトリの中で直接動かすときは、リポジトリの node_modules から読む。 */
+const VENDOR = path.join(__dirname, 'vendor');
+const REPO_NM = path.resolve(__dirname, '..', '..', 'node_modules');
+
 const marked = (() => {
-  for (const p of ['marked', path.join(process.cwd(), 'node_modules', 'marked')]) {
+  for (const p of [path.join(VENDOR, 'marked.esm.js'), path.join(REPO_NM, 'marked')]) {
+    if (!fs.existsSync(p)) continue;
     try { return require(p).marked; } catch { /* 次を試す */ }
   }
-  console.error('marked が見つかりません。次で入れてください:');
-  console.error(`  npm install marked --prefix "${path.resolve(__dirname, '..')}"`);
+  console.error('marked が見つかりません。スキルを発行し直してください（リポジトリで npm run publish-skill）');
   process.exit(1);
 })();
 marked.setOptions({ mangle: false, headerIds: false });
 
-/* ---------- mermaid（任意。無ければコードブロックのまま出す） ----------
- * mermaid 11 は単一バンドルを廃止し、ESM エントリ + 遅延 import されるチャンク群になっている。
- * そのため dist をまるごと静的配信し、ブラウザ側から ESM として読む。
- * 入れていなくてもレビューは動く（図の代わりに案内が出るだけ）。 */
+/* mermaid 11 は単一バンドルを廃止し、ESM エントリ + 遅延 import されるチャンク群になっている。
+ * そのためフォルダをまるごと静的配信し、ブラウザ側から ESM として読む。
+ * 見つからなくてもレビューは動く（図の代わりに案内が出るだけ）。 */
 const mermaidDir = (() => {
-  for (const base of [path.resolve(__dirname, '..'), process.cwd()]) {
-    const d = path.join(base, 'node_modules', 'mermaid', 'dist');
+  for (const d of [path.join(VENDOR, 'mermaid'), path.join(REPO_NM, 'mermaid', 'dist')]) {
     if (fs.existsSync(path.join(d, 'mermaid.esm.min.mjs'))) return d;
   }
   return null;
@@ -451,7 +454,7 @@ function start(port, left) {
     const nMd = found.filter((r) => kindOf(r) === 'md').length;
     console.log(`  対象:     ${root}（.md ${nMd} 件${found.length > nMd ? ` ／ ほか ${found.length - nMd} 件` : ''}）`);
     console.log(
-      `  Mermaid:  ${mermaidDir ? '有効' : `無効（npm install mermaid --prefix "${path.resolve(__dirname, '..')}"）`}`
+      `  Mermaid:  ${mermaidDir ? '有効' : `無効（scripts/vendor/mermaid が見つかりません）`}`
     );
     console.log(`  止めるとき: ${stop}`);
     console.log(`             （手元のターミナルで動かしているなら Ctrl+C でも可）\n`);

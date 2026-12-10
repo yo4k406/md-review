@@ -1,6 +1,0 @@
-{
-  "dependencies": {
-    "marked": "^18.0.9",
-    "mermaid": "^11.17.2"
-  }
-}

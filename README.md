@@ -11,7 +11,7 @@ Claude Code のスキル `md-review` のレビュー画面を、Node.js がな�
 
 | 場所 | 中身 |
 |---|---|
-| `skill/` | スキル（`SKILL.md`・起動スクリプト `scripts/review.js`・`package.json`）。発行先は `~/.claude/skills/md-review` |
+| `skill/` | スキル（`SKILL.md`・起動スクリプト `scripts/review.js`）。発行先は `~/.claude/skills/md-review` |
 | `core/` | ブロック分割・指摘の紐づけ・描画。スキルとアプリで共通 |
 | `ui/` | レビュー画面のテンプレート。スキルとアプリで共通 |
 | `app/src/` | アプリの画面側（タブ枠 `shell.js`、iframe 内のローダー、ストア、設定） |
@@ -68,12 +68,13 @@ npm run publish-skill
 
 | リポジトリ | 発行先 |
 |---|---|
-| `skill/SKILL.md`・`skill/scripts/`・`skill/package*.json` | 同じ名前 |
+| `skill/SKILL.md`・`skill/scripts/` | 同じ名前 |
 | `core/*.js` | `scripts/core/` |
+| marked・mermaid（`scripts/vendor.mjs`。アプリに入れるものと同じ） | `scripts/vendor/` |
 | `ui/*` | `templates/` |
 | release の `md-review.exe`（あれば） | `bin/md-review.exe` |
 
-`node_modules/` と `bin/md-review-data/` には触らない。`package.json` が変わったときだけ、発行先で `npm install` を走らせる。
+`bin/md-review-data/` には触らない。スキルは `node_modules` なしで動く（フォルダごと人に渡せるように）。発行先に以前の `node_modules/`・`package*.json` が残っていれば消す。
 
 ## 配布
 

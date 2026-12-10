@@ -2,30 +2,21 @@
 //   app/src/*   → dist/          シェル・ローダー・store
 //   core/*.js   → dist/core/     スキルと共通の処理
 //   ui/*        → dist/ui/       レビュー画面のテンプレート
-//   marked      → dist/vendor/marked.esm.js
-//   mermaid     → dist/vendor/mermaid/（ESM 版の本体とチャンクだけ。source map は入れない）
+//   marked・mermaid → dist/vendor/（scripts/vendor.mjs。スキルと同じもの）
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { copyVendor } from './vendor.mjs';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dist = path.join(repo, 'app', 'dist');
-const nm = path.join(repo, 'node_modules');
-const noMap = (src) => !src.endsWith('.map');
 
 fs.rmSync(dist, { recursive: true, force: true });
 fs.cpSync(path.join(repo, 'app', 'src'), dist, { recursive: true });
 fs.cpSync(path.join(repo, 'core'), path.join(dist, 'core'), { recursive: true });
 fs.cpSync(path.join(repo, 'ui'), path.join(dist, 'ui'), { recursive: true });
 
-fs.mkdirSync(path.join(dist, 'vendor', 'mermaid'), { recursive: true });
-fs.copyFileSync(path.join(nm, 'marked', 'lib', 'marked.esm.js'), path.join(dist, 'vendor', 'marked.esm.js'));
-const mmd = path.join(nm, 'mermaid', 'dist');
-fs.copyFileSync(path.join(mmd, 'mermaid.esm.min.mjs'), path.join(dist, 'vendor', 'mermaid', 'mermaid.esm.min.mjs'));
-fs.cpSync(path.join(mmd, 'chunks', 'mermaid.esm.min'), path.join(dist, 'vendor', 'mermaid', 'chunks', 'mermaid.esm.min'), {
-  recursive: true,
-  filter: noMap,
-});
+copyVendor(path.join(dist, 'vendor'));
 
 let bytes = 0, files = 0;
 (function walk(d) {
