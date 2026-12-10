@@ -313,6 +313,17 @@ mark.q { background: #FFE9B8; border-bottom: 2px solid var(--amber); padding: 1p
   border: 1px solid var(--line); background: #fff; border-radius: 3px; color: var(--gray);
 }
 .cmt .acts button:hover { background: var(--navy); color: #fff; }
+.cmt.editing { cursor: default; box-shadow: 0 0 0 2px var(--navy); }
+.cmt .edit-body {
+  display: block; width: 100%; border: 1px solid var(--line); border-radius: 4px; padding: 6px;
+  font: inherit; font-size: 13px; resize: vertical;
+}
+.cmt .edit-acts { display: flex; gap: 4px; margin-top: 6px; }
+.cmt .edit-acts button {
+  flex: 1; padding: 4px 0; font-size: 11px; cursor: pointer;
+  border: 1px solid var(--line); background: #fff; border-radius: 3px; color: var(--gray);
+}
+.cmt .edit-acts .primary { background: var(--navy); color: #fff; border-color: var(--navy); }
 .how { font-size: 10px; padding: 1px 5px; border-radius: 3px; background: #EFEDE4; }
 .how.fuzzy, .how.neighbor { background: #FFE9B8; color: #7a5a10; }
 .how.orphan { background: #F7D7D6; color: #8a2b28; }

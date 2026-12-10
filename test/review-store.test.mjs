@@ -55,6 +55,11 @@ test('review-store: 追加・状態変更・削除で指摘ファイルが変わ
   await api(s, `/api/comments/c-001${q}`, 'PATCH', JSON.stringify({ status: 'applied', reply: '直した' }));
   assert.equal(f.json('a.md').comments[0].status, 'applied');
 
+  // 本文の書き直し（画面の「編集」）。状態と返信はそのまま
+  await api(s, `/api/comments/c-001${q}`, 'PATCH', JSON.stringify({ body: '書き直した' }));
+  const edited = f.json('a.md').comments[0];
+  assert.deepEqual([edited.body, edited.status, edited.reply], ['書き直した', 'applied', '直した']);
+
   const [ds] = await api(s, `/api/comments/c-001${q}`, 'DELETE');
   assert.equal(ds, 200);
   assert.equal(f.json('a.md'), null);

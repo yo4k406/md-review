@@ -32,6 +32,15 @@
     $('#doc-add').classList.toggle('has-draft', keys.includes('doc'));
   }
 
+  /* 指摘の編集。書きかけは同じ下書き置き場に、編集中のカードは別キーに控え、
+   * 外部変更で画面が読み直されても同じカードの入力欄に戻す */
+  const EDITING = 'mdreview.editing';
+  const editKey = (id) => [DOC, 'edit', id].join('\u0000');
+  let editing = (() => {
+    const [doc, id] = (sessionStorage.getItem(EDITING) || '').split('\u0000');
+    return doc === DOC && id ? id : null;
+  })();
+
   const blocks = $$('.blk');
   const composer = $('#composer');
 
@@ -50,7 +59,8 @@
     }
     version = s.version;
     comments = s.comments;
-    render();
+    if (editing && !comments.some((c) => c.id === editing)) setEditing(null); // 消された
+    if (!editing) render(); // 編集中に作り直すと入力中の文字とカーソルが飛ぶ
     pullDocs();
   }
 
@@ -94,22 +104,51 @@
 
     bindCards();
     markDrafts();
+    const ta = editing && $('.cmt.editing textarea');
+    if (ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
   }
 
   function card(c) {
     const how = { exact: '', neighbor: '前後から復元', fuzzy: '類似で追従', orphan: '紐づけ切れ', doc: 'ファイル全体' }[c.match.how];
-    return `<div class="cmt ${c.status}" data-id="${c.id}" data-blk="${c.blockIndex ?? ''}">
+    return `<div class="cmt ${c.status}${c.id === editing ? ' editing' : ''}" data-id="${c.id}" data-blk="${c.blockIndex ?? ''}">
       <div class="meta"><span>${c.id}</span>${how ? `<span class="how ${c.match.how}">${how}</span>` : ''}</div>
       ${c.quote ? `<div class="quote">${esc(c.quote)}</div>` : ''}
-      <div class="txt">${esc(c.body)}</div>
+      ${c.id === editing ? editBox(c) : `<div class="txt">${esc(c.body)}</div>`}
       ${c.reply ? `<div class="reply">↩ ${esc(c.reply)}</div>` : ''}
-      <div class="acts">
+      ${c.id === editing ? '' : `<div class="acts">
         ${c.status !== 'applied' ? '<button data-a="applied">対応済</button>' : ''}
         ${c.status !== 'open' ? '<button data-a="open">戻す</button>' : ''}
         ${c.status !== 'wontfix' ? '<button data-a="wontfix">見送り</button>' : ''}
+        <button data-a="edit">編集</button>
         <button data-a="delete">削除</button>
-      </div>
+      </div>`}
     </div>`;
+  }
+
+  function editBox(c) {
+    const text = readDrafts()[editKey(c.id)] ?? c.body;
+    return `<textarea class="edit-body" rows="4">${esc(text)}</textarea>
+      <div class="edit-acts">
+        <button data-e="cancel">キャンセル</button>
+        <button data-e="save" class="primary">保存（Ctrl+Enter）</button>
+      </div>`;
+  }
+
+  function setEditing(id) {
+    if (editing && editing !== id) writeDraft(editKey(editing), ''); // 前の編集は捨てる
+    editing = id;
+    if (id) sessionStorage.setItem(EDITING, [DOC, id].join('\u0000'));
+    else sessionStorage.removeItem(EDITING);
+  }
+
+  async function saveEdit(id, text) {
+    const body = text.trim();
+    const c = comments.find((x) => x.id === id);
+    if (body && c && body !== c.body) {
+      await api(`/api/comments/${id}`, { method: 'PATCH', body: JSON.stringify({ body }) });
+    }
+    setEditing(null); // 空・変更なしは何もせず閉じる（消すのは「削除」で）
+    pull();
   }
 
   /* ---------- ファイル一覧 ---------- */
@@ -406,10 +445,28 @@
         const blk = blocks[el.dataset.blk];
         if (blk) { blk.scrollIntoView({ block: 'center' }); flash(blk); }
       });
-      $$('button', el).forEach((b) =>
+      const ta = $('textarea', el);
+      if (ta) {
+        const id = el.dataset.id;
+        ta.addEventListener('click', (e) => e.stopPropagation());
+        ta.addEventListener('input', () => writeDraft(editKey(id), ta.value));
+        ta.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); saveEdit(id, ta.value); }
+          if (e.key === 'Escape') { setEditing(null); render(); }
+        });
+        $$('.edit-acts button', el).forEach((b) =>
+          b.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (b.dataset.e === 'save') saveEdit(id, ta.value);
+            else { setEditing(null); render(); }
+          })
+        );
+      }
+      $$('.acts button', el).forEach((b) =>
         b.addEventListener('click', async (e) => {
           e.stopPropagation();
           const id = el.dataset.id;
+          if (b.dataset.a === 'edit') { setEditing(id); return render(); }
           if (b.dataset.a === 'delete') await api(`/api/comments/${id}`, { method: 'DELETE' });
           else await api(`/api/comments/${id}`, { method: 'PATCH', body: JSON.stringify({ status: b.dataset.a }) });
           pull();
