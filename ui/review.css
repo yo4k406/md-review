@@ -162,8 +162,9 @@ body.resizing-v { cursor: row-resize; user-select: none; }
 .blk.has-draft .blk-add { opacity: 1; color: var(--amber); border-color: var(--amber); }
 .blk-add:hover { background: var(--navy); color: #fff; border-color: var(--navy); }
 
+/* 件数は ＋ の真下に置く（＋ の左に置くと、右の余白 44px に収まらず本文に重なる） */
 .blk-badge {
-  position: absolute; top: 6px; right: 40px; min-width: 20px; height: 20px; padding: 0 6px;
+  position: absolute; top: 34px; right: 11px; min-width: 20px; height: 20px; padding: 0 6px;
   border-radius: 10px; background: var(--open); color: #fff;
   font-size: 11px; line-height: 20px; text-align: center; cursor: pointer;
 }

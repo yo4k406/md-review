@@ -10,6 +10,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { OLD_SKILL, NEW_SKILL, targetDirs, hasOld } from './helpers.mjs';
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'mdr-test-'));
@@ -71,9 +72,22 @@ async function snapshot(skill, dir, port) {
   }
 }
 
+/** 旧版のサーバに今の画面テンプレート（ui/）を持たせたコピー。
+ *  ページには CSS などが埋め込まれるので、画面を直すたびに差が出る。比べたいのはサーバの処理だけなので、画面は揃える。
+ *  リポジトリの中に置くので、marked などはリポジトリの node_modules から読まれる（旧版と同じ 18.0.9）。 */
+function oldWithCurrentUi() {
+  const repo = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const dst = path.join(repo, '.skill-stage-old');
+  fs.rmSync(dst, { recursive: true, force: true });
+  fs.cpSync(path.join(OLD_SKILL, 'scripts'), path.join(dst, 'scripts'), { recursive: true });
+  fs.cpSync(path.join(OLD_SKILL, 'package.json'), path.join(dst, 'package.json')); // 無いとリポジトリの "type": "module" が効いて CommonJS として読めない
+  fs.cpSync(path.join(repo, 'ui'), path.join(dst, 'templates'), { recursive: true });
+  return dst;
+}
+
 for (const [i, dir] of targetDirs().entries()) {
   test(`server: ${dir}`, { skip: !hasOld() && '旧版が見つかりません', timeout: 120000 }, async () => {
-    const a = await snapshot(OLD_SKILL, copyOf(dir, `old-${i}`), 5310 + i * 2);
+    const a = await snapshot(oldWithCurrentUi(), copyOf(dir, `old-${i}`), 5310 + i * 2);
     const b = await snapshot(NEW_SKILL, copyOf(dir, `new-${i}`), 5410 + i * 2);
     assert.deepEqual(Object.keys(b), Object.keys(a));
     // 書き戻しの時刻（updated）だけは実行ごとに違うので落とす
