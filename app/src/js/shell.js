@@ -6,6 +6,7 @@
  * - Rust からのファイル変更通知を、該当するタブの store に渡す
  */
 import { TabStore } from './store.js';
+import { KINDS, kindOf } from '../core/kinds.js';
 import * as settings from './settings.js';
 
 const { invoke } = window.__TAURI__.core;
@@ -73,6 +74,11 @@ function newStartTab() {
 async function openTarget(path, opts = {}) {
   const fail = (msg) => (opts.onError ? opts.onError(msg) : showError(msg));
   if (!opts.onError) showError(null);
+  // Word・Excel・draw.io などはタブにせず、既定のアプリで開く
+  if (kindOf(path) === 'external') {
+    await invoke('open_external', { path }).catch((e) => fail(String(e)));
+    return null;
+  }
   let r;
   try {
     r = await invoke('open_target', { path });
@@ -87,10 +93,10 @@ async function openTarget(path, opts = {}) {
   }
   const store = new TabStore(r);
   stores.set(r.tab, store);
-  if (!(await store.listDocs()).length) {
+  if (!(await store.defaultDoc())) {
     stores.delete(r.tab);
     await invoke('close_target', { tab: r.tab }).catch(console.error);
-    fail(`${r.root} に .md がありません`);
+    fail(`${r.root} に開けるファイル（MD・テキスト・画像）がありません`);
     return null;
   }
 
@@ -313,7 +319,14 @@ async function pick(kind) {
   const path = await dialog.open(
     kind === 'dir'
       ? { directory: true, title: 'レビューするフォルダを開く' }
-      : { title: 'レビューする MD ファイルを開く', multiple: true, filters: [{ name: 'Markdown', extensions: ['md'] }] }
+      : {
+          title: 'レビューするファイルを開く',
+          multiple: true,
+          filters: [
+            { name: 'MD・テキスト・画像', extensions: [...KINDS.md, ...KINDS.text, ...KINDS.image] },
+            { name: 'Markdown', extensions: KINDS.md },
+          ],
+        }
   );
   if (!path) return;
   for (const p of [].concat(path)) await openTarget(p);

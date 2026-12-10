@@ -154,9 +154,21 @@
   function treeHtml(node, depth = 0) {
     let html = '';
     for (const f of node.files) {
+      const pad = `padding-left:${depth * 12 + 8}px`;
       const badge = f.total ? `<span class="n ${f.open ? '' : 'done'}">${f.open || '✓'}</span>` : '';
+      // Word・Excel・draw.io などは、押すと既定のアプリで開き、本文にはファイル名だけを出す（↗ の印）。
+      // アプリでは既定のアプリのアイコンを出す（取れなければ共通のアイコンに戻す）
+      if (f.kind === 'external') {
+        const ico = f.icon
+          ? `<img class="ico-app" src="${esc(f.icon)}" alt="">`
+          : '<span class="ico ico-ext"></span>';
+        html += `<a class="nav-item ext ${f.rel === DOC ? 'on' : ''}" href="/?doc=${encodeURIComponent(f.rel)}" data-open="${esc(f.rel)}"
+          style="${pad}">${ico}<span class="nm" title="${esc(f.rel)}（既定のアプリで開く）">${esc(f.name)}</span>${badge}<span class="ext-mark">↗</span></a>`;
+        continue;
+      }
+      const ico = f.kind === 'image' ? 'ico-img' : f.kind === 'text' ? 'ico-txt' : 'ico-md';
       html += `<a class="nav-item ${f.rel === DOC ? 'on' : ''}" href="/?doc=${encodeURIComponent(f.rel)}"
-        style="padding-left:${depth * 12 + 8}px"><span class="ico ico-md"></span><span class="nm" title="${esc(f.rel)}">${esc(f.name)}</span>${badge}</a>`;
+        style="${pad}"><span class="ico ${ico}"></span><span class="nm" title="${esc(f.rel)}">${esc(f.name)}</span>${badge}</a>`;
     }
     for (const [name, child] of node.dirs) {
       const n = sumOpen(child);
@@ -169,6 +181,22 @@
   }
 
   function bindTree() {
+    // アイコンが取れなかったら共通のアイコンに戻す
+    $$('#doc-list img.ico-app').forEach((img) =>
+      img.addEventListener('error', () => {
+        const s = document.createElement('span');
+        s.className = 'ico ico-ext';
+        img.replaceWith(s);
+      }, { once: true })
+    );
+    // 既定のアプリで開いてから、本文をそのファイル（ファイル名と指摘だけの画面）に切り替える
+    $$('#doc-list .nav-item.ext').forEach((a) =>
+      a.addEventListener('click', async (e) => {
+        e.preventDefault();
+        await openExternal(a.dataset.open);
+        location.href = a.getAttribute('href');
+      })
+    );
     $$('#doc-list .nav-folder').forEach((el) =>
       el.addEventListener('toggle', () => {
         el.open ? openDirs.add(el.dataset.path) : openDirs.delete(el.dataset.path);
@@ -579,7 +607,8 @@
   let lbFocusBack = null;
 
   function lbApply() {
-    lbCanvas.style.transform = `translate(${lbX}px, ${lbY}px) scale(${lbScale})`;
+    // 左上を画面の中央に置いているので、自分の大きさの半分だけ戻してから動かす
+    lbCanvas.style.transform = `translate(calc(-50% + ${lbX}px), calc(-50% + ${lbY}px)) scale(${lbScale})`;
     $('#lb-zoom').textContent = Math.round(lbScale * 100) + '%';
   }
 
@@ -837,6 +866,19 @@
     window.addEventListener('afterprint', () => { document.title = title; }, { once: true });
     window.print();
   });
+
+  /** 既定のアプリで開く（Word・Excel・draw.io など） */
+  async function openExternal(rel) {
+    const r = await fetch('/api/open?doc=' + encodeURIComponent(rel), { method: 'POST' });
+    if (!r.ok) alert((await r.json().catch(() => ({}))).error || '開けませんでした');
+  }
+
+  // 画像・Office などには段落が無いので、段落・語句への指摘の案内は出さない
+  if ($('#doc .img-file')) $('.bar .hint').textContent = '画像への指摘：右の「＋ このファイル全体に指摘」';
+  if ($('#doc .ext-file')) {
+    $('.bar .hint').textContent = 'Office などへの指摘：右の「＋ このファイル全体に指摘」';
+    $('#ext-open').addEventListener('click', () => openExternal(DOC));
+  }
 
   buildOutline();
   pull();

@@ -7,6 +7,7 @@
  *   docUrl(rel, hash)   … 別の MD を開く URL（スキル: /?doc=...#hash）。hash は '#...' か ''
  */
 import { join, dirname } from './posix-path.js';
+import { kindOf } from './kinds.js';
 
 export const IMG_EXT = /\.(png|jpe?g|gif|svg|webp|avif|bmp|ico)$/i;
 
@@ -96,7 +97,7 @@ export function rewriteAnchors(html, rel, known, ids, { mediaUrl, docUrl }) {
     const joined = join(dir, decoded);
     if (joined.startsWith('..')) return dead(`レビュー対象の外: ${decoded}`);
 
-    if (/\.md$/i.test(joined)) {
+    if (/\.md$/i.test(joined) || kindOf(joined) === 'text') {
       if (!known.has(joined)) return dead(`見つかりません: ${joined}`);
       // 相手側の見出しはここでは確かめない。無ければ開いた先で動かないだけ
       return `<a href="${esc(docUrl(joined, hash))}"${keep}>`;
@@ -128,4 +129,34 @@ export function renderBody(blocks, rel, { marked, known, mediaUrl, docUrl }) {
   <span class="blk-badge" hidden></span>
 </section>`)
     .join('\n');
+}
+
+/** テキストファイルの本文。ブロックごとに等幅でそのまま出す（MD としては解釈しない） */
+export function renderText(blocks) {
+  return blocks
+    .map((b, i) => `<section class="blk" data-idx="${i}" data-type="text">
+  <div class="blk-body"><pre class="txt">${esc(b.raw)}</pre></div>
+  <button class="blk-add" title="この段落に指摘を書く">＋</button>
+  <span class="blk-badge" hidden></span>
+</section>`)
+    .join('\n');
+}
+
+/** Office などのファイル。中身は既定のアプリで見るので、ここにはファイル名と開くボタンだけを出す */
+export function renderExternal(rel, icon) {
+  const name = rel.split('/').pop();
+  const ico = icon ? `<img class="ext-icon" src="${esc(icon)}" alt="">` : '<span class="ico ico-ext ext-icon"></span>';
+  return `<div class="ext-file">
+  ${ico}
+  <div class="ext-name">${esc(name)}</div>
+  <div class="ext-path">${esc(rel)}</div>
+  <button type="button" id="ext-open">既定のアプリで開く</button>
+  <p class="ext-note">このファイルは既定のアプリで見てください。指摘は右の「＋ このファイル全体に指摘」から書けます。</p>
+</div>`;
+}
+
+/** 画像ファイル1枚。段落は無いので指摘は「ファイル全体」だけ */
+export function renderImage(rel, mediaUrl) {
+  const name = rel.split('/').pop();
+  return `<figure class="img-file"><img src="${esc(mediaUrl(rel))}" alt="${esc(name)}"></figure>`;
 }

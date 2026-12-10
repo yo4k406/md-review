@@ -30,9 +30,18 @@ exe に署名をしていないためです。「詳細情報」を押してか�
 開く
 - 「フォルダを開く」：フォルダの中の .md をまとめて開きます（下の階層も含む）。
   node_modules / .git / .claude / review / outputs / dist / build の中は見ません。
-- 「MD ファイルを開く」：その .md 1つだけを開きます。
+- 「ファイルを開く」：その .md（またはテキスト・画像）1つだけを開きます。
   同じフォルダの MD も見たいときは、バーの「フォルダごと開く」を押します。
 - フォルダや .md を、ウィンドウや md-review.exe のアイコンにドロップしても開けます。
+
+左のツリーに出るファイル
+  .md                                   レビュー画面で開く
+  .txt .log .json .yaml .yml .xml       レビュー画面で開く（文字のまま表示。段落ごとに指摘できる）
+  .png .jpg .gif .svg など（画像）      レビュー画面で開く（「＋ このファイル全体に指摘」で指摘できる）
+  .docx .xlsx .pptx .csv .pdf .drawio   押すと Word・Excel など、Windows の既定のアプリで開く（↗ の印）
+                                        （.doc .xls .xlsm .ppt .dio も同じ）
+                                        画面にはファイル名だけが出て、「＋ このファイル全体に指摘」で指摘できる
+  上にないファイル（.exe など）はツリーに出ません。
 - アプリを開いたまま、もう一度 md-review.exe で開くと、同じウィンドウの新しいタブで開きます。
 
 指摘を書く
@@ -63,6 +72,8 @@ exe に署名をしていないためです。「詳細情報」を押してか�
 MD と同じフォルダの .review フォルダに保存されます。
 
   例）docs\仕様書.md の指摘 → docs\.review\仕様書.comments.json
+      docs\メモ.txt の指摘 → docs\.review\メモ.txt.comments.json
+      docs\見積.xlsx の指摘 → docs\.review\見積.xlsx.comments.json
 
 Claude Code の md-review スキルと同じ形式です。そのまま「指摘を反映して」に使えます。
 MD を人に渡すとき、指摘を渡したくなければ .review フォルダを除いてください。

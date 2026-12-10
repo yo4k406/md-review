@@ -67,7 +67,16 @@ body.resizing-v { cursor: row-resize; user-select: none; }
 .ico-md { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z'/%3E%3Cpath d='M14 3v5h5'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z'/%3E%3Cpath d='M14 3v5h5'/%3E%3C/svg%3E"); }
 .ico-dir { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 8a2 2 0 0 1 2-2h3.6l2 2H19a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 8a2 2 0 0 1 2-2h3.6l2 2H19a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z'/%3E%3C/svg%3E"); }
 .nav-folder[open] > summary .ico-dir { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='black'%3E%3Cpath d='M3 8a2 2 0 0 1 2-2h3.6l2 2H19a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='black'%3E%3Cpath d='M3 8a2 2 0 0 1 2-2h3.6l2 2H19a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z'/%3E%3C/svg%3E"); }
+.ico-txt { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z'/%3E%3Cpath d='M14 3v5h5'/%3E%3Cpath d='M9 13h6M9 17h6'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z'/%3E%3Cpath d='M14 3v5h5'/%3E%3Cpath d='M9 13h6M9 17h6'/%3E%3C/svg%3E"); }
+.ico-img { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='3' width='18' height='18' rx='2'/%3E%3Ccircle cx='9' cy='9' r='2'/%3E%3Cpath d='m21 15-5-5L5 21'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='3' width='18' height='18' rx='2'/%3E%3Ccircle cx='9' cy='9' r='2'/%3E%3Cpath d='m21 15-5-5L5 21'/%3E%3C/svg%3E"); }
+.ico-ext { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z'/%3E%3Cpath d='M14 3v5h5'/%3E%3Cpath d='M10 12h4v4'/%3E%3Cpath d='m10 16 4-4'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z'/%3E%3Cpath d='M14 3v5h5'/%3E%3Cpath d='M10 12h4v4'/%3E%3Cpath d='m10 16 4-4'/%3E%3C/svg%3E"); }
 .nav-item.on .ico { opacity: 1; }
+/* 既定のアプリで開くファイル（Word・Excel など）。↗ の印を付ける */
+.nav-item .ext-mark { margin-left: 4px; font-size: 11px; opacity: .7; flex: none; }
+.nav-item.ext .n + .ext-mark { margin-left: 4px; }
+.nav-item.ext:not(:has(.n)) .ext-mark { margin-left: auto; }
+/* 既定のアプリのアイコン（アプリだけ）。共通アイコンと同じ大きさにそろえる */
+.ico-app { flex: none; width: 15px; height: 15px; object-fit: contain; }
 
 /* フォルダ（details/summary。既定は閉じる） */
 .nav-folder > summary {
@@ -231,12 +240,13 @@ body.lb-on { overflow: hidden; } /* 背後の本文をスクロールさせな�
 .lb-tools button:hover { background: rgba(255, 255, 255, .2); }
 #lb-zoom { min-width: 48px; text-align: center; font-variant-numeric: tabular-nums; opacity: .85; }
 /* 図の中身は transform で動かすので、ステージ側はスクロールさせない */
+/* 図は画面の中央に固定して置く（グリッドの中央寄せだと、画面より大きい画像で枠ごと左上に寄り、拡大の中心がずれる） */
 #lb-stage {
-  flex: 1; min-height: 0; display: grid; place-items: center;
+  flex: 1; min-height: 0; position: relative;
   overflow: hidden; cursor: grab; touch-action: none;
 }
 #lb-stage.grabbing { cursor: grabbing; }
-#lb-canvas { transform-origin: center center; will-change: transform; line-height: 0; }
+#lb-canvas { position: absolute; left: 50%; top: 50%; transform-origin: center center; will-change: transform; line-height: 0; }
 /* 白地の図・透過画像が背景に溶けないよう、下に白を敷く */
 #lb-canvas > * { display: block; background: #fff; border-radius: 4px; }
 
@@ -394,3 +404,28 @@ body.resizing { cursor: col-resize; user-select: none; }
   #doc h1, #doc h2, #doc h3, #doc h4 { break-after: avoid; }
   .blk-body a[target="_blank"]::after, .blk-body a.lnk-dead::after { content: none; }
 }
+
+/* テキストファイル：段落ごとに等幅でそのまま出す */
+#doc .blk-body pre.txt {
+  margin: 0; padding: 2px 0; background: none; color: inherit; border: 0; border-radius: 0; overflow: visible;
+  font: 13px/1.7 Consolas, 'BIZ UDGothic', 'MS Gothic', monospace;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+/* 画像ファイル：1枚を画面に収めて出す（押すと拡大表示） */
+.img-file { margin: 8px 0; text-align: center; }
+.img-file img {
+  max-width: 100%; max-height: calc(100vh - 160px); object-fit: contain; cursor: zoom-in;
+  background: repeating-conic-gradient(#eee 0 25%, #fff 0 50%) 0 0 / 16px 16px; /* 透明部分が分かるように */
+  border: 1px solid #ddd;
+}
+/* Office などのファイル：中身は既定のアプリで見るので、ファイル名と開くボタンだけ */
+.ext-file { margin: 48px auto; max-width: 520px; text-align: center; }
+.ext-file .ext-icon { width: 48px; height: 48px; display: inline-block; }
+.ext-file .ico.ext-icon { -webkit-mask-size: 48px 48px; mask-size: 48px 48px; color: var(--navy); }
+.ext-file .ext-name { margin-top: 12px; font-size: 20px; font-weight: 700; color: var(--navy); overflow-wrap: anywhere; }
+.ext-file .ext-path { margin-top: 4px; font-size: 12px; opacity: .6; overflow-wrap: anywhere; }
+.ext-file #ext-open {
+  margin-top: 20px; padding: 8px 18px; font: inherit; cursor: pointer;
+  color: #fff; background: var(--navy); border: 0; border-radius: 6px;
+}
+.ext-file .ext-note { margin-top: 16px; font-size: 13px; opacity: .7; }

@@ -20,12 +20,14 @@ export class TabStore extends ReviewStore {
       marked,
       mediaUrl: (rel) => `http://mdr.localhost/${tab}/${encodePath(rel)}`,
       mermaid: '/vendor/mermaid/mermaid.esm.min.mjs',
+      iconUrl: (ext) => `http://mdr.localhost/_icon/${ext}`, // 既定のアプリのアイコン（Rust の icon.rs）
       io: {
         listDocs: () => invoke('list_md', { tab }),
         readMd: (rel) => invoke('read_md', { tab, rel }),
         readComments: (rels) => (rels.length ? invoke('read_comments_many', { tab, rels }) : []),
         writeComments: (rel, text, expect) => invoke('write_comments', { tab, rel, text, expect }),
         statDocs: (rels) => invoke('stat_docs', { tab, rels }),
+        openFile: (rel) => invoke('open_file', { tab, rel }),
       },
     });
     this.tab = tab;

@@ -57,8 +57,12 @@ async function snapshot(skill, dir, port) {
       const r = await fetch(base + p);
       return unroot(`${r.status}\n${await r.text()}`, dir);
     };
-    const snap = { '/api/docs': await get('/api/docs') };
-    const { docs } = JSON.parse(snap['/api/docs'].split('\n').slice(1).join('\n'));
+    // 旧版は MD しか一覧に出さない。比べるのは MD だけにする（新版で足した kind も落とす）
+    const raw = await get('/api/docs');
+    const [status, ...rest] = raw.split('\n');
+    const index = JSON.parse(rest.join('\n'));
+    const docs = index.docs.filter((d) => !d.kind || d.kind === 'md').map(({ kind, ...d }) => d);
+    const snap = { '/api/docs': `${status}\n${JSON.stringify({ ...index, docs })}` };
     for (const d of docs) {
       const q = `?doc=${encodeURIComponent(d.rel)}`;
       snap[`/${q}`] = await get(`/${q}`);

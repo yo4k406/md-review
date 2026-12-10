@@ -4,6 +4,7 @@
 
 mod data;
 mod files;
+mod icon;
 mod lock;
 
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
@@ -49,11 +50,11 @@ impl AppState {
         Ok((t.root.clone(), t.kind, t.doc.clone()))
     }
 
-    /// tab 内の MD を絶対パスにする。1ファイルだけ開いたタブでは、そのファイル以外は拒否
+    /// tab 内のレビュー画面で開くファイル（MD・テキスト・画像）を絶対パスにする。1ファイルだけ開いたタブでは、そのファイル以外は拒否
     fn md(&self, tab: &str, rel: &str) -> Result<PathBuf, String> {
         let (root, kind, doc) = self.target(tab)?;
-        if !files::is_md(rel) {
-            return Err(format!("MD ではありません: {rel}"));
+        if !files::is_reviewable(rel) {
+            return Err(format!("レビュー画面では開けません: {rel}"));
         }
         if kind == Kind::File && doc.as_deref() != Some(rel) {
             return Err(format!("このタブでは開けません: {rel}"));
@@ -112,8 +113,8 @@ fn open_target(app: AppHandle, state: State<AppState>, path: String) -> Result<O
         (abs, Kind::Dir, None)
     } else {
         let name = abs.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        if !files::is_md(&name) {
-            return Err(format!("MD ファイルではありません: {path}"));
+        if !files::is_tab_file(&name) {
+            return Err(format!("レビューできるファイル（MD・テキスト・画像）ではありません: {path}"));
         }
         (abs.parent().unwrap().to_path_buf(), Kind::File, Some(name))
     };
@@ -177,8 +178,12 @@ fn list_md(state: State<AppState>, tab: String) -> Result<Vec<String>, String> {
 fn read_md(state: State<AppState>, tab: String, rel: String) -> Result<Text, String> {
     let p = state.md(&tab, &rel)?;
     let bytes = std::fs::read(&p).map_err(|e| format!("読めません: {rel} — {e}"))?;
-    // Node の readFileSync(…, 'utf8') と同じく、BOM は残し、壊れたバイトは U+FFFD にする
-    let text = String::from_utf8_lossy(&bytes).into_owned();
+    let text = match files::kind_of(&rel) {
+        // テキストは Shift_JIS のことがある
+        Some(files::FileKind::Text) => files::decode_text(&bytes),
+        Some(files::FileKind::Md) => String::from_utf8_lossy(&bytes).into_owned(), // Node の readFileSync(…, 'utf8') と同じく、BOM は残し、壊れたバイトは U+FFFD にする
+        _ => return Err(format!("中身を読むファイルではありません: {rel}")),
+    };
     Ok(Text { text, mtime: files::mtime(&p).unwrap_or(0.0) })
 }
 
@@ -268,13 +273,25 @@ fn stat_docs(state: State<AppState>, tab: String, rels: Vec<String>) -> Result<V
     Ok(out)
 }
 
-/// 画像を既定のアプリで開く（root の中の画像だけ）
+/// 既定のアプリで開く（root の中の、画像と Word・Excel・draw.io などだけ。実行できるファイルは開かない）
 #[tauri::command]
-fn open_media(app: AppHandle, state: State<AppState>, tab: String, rel: String) -> Result<(), String> {
+fn open_file(app: AppHandle, state: State<AppState>, tab: String, rel: String) -> Result<(), String> {
     let (root, _, _) = state.target(&tab)?;
     let p = files::resolve(&root, &rel)?;
-    if files::img_mime(&p).is_none() || !p.is_file() {
+    if !files::is_openable(&rel) || !p.is_file() {
         return Err(format!("開けません: {rel}"));
+    }
+    app.opener().open_path(p.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
+}
+
+/// 開く対象として渡された（ドロップ・ファイル選択・引数）Word・Excel などを既定のアプリで開く。
+/// レビュー画面には出せないので、タブは作らない
+#[tauri::command]
+fn open_external(app: AppHandle, path: String) -> Result<(), String> {
+    let p = PathBuf::from(&path);
+    let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    if !matches!(files::kind_of(&name), Some(files::FileKind::External)) || !p.is_file() {
+        return Err(format!("開けません: {path}"));
     }
     app.opener().open_path(p.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
 }
@@ -366,11 +383,11 @@ fn start_watch(app: &AppHandle, tab: &str, root: &Path, kind: Kind, doc: Option<
                     EventKind::Create(_) | EventKind::Remove(_) | EventKind::Modify(notify::event::ModifyKind::Name(_))
                 );
                 for p in &ev.paths {
-                    if let Some((rel, is_md)) = classify(&root, p) {
+                    if let Some((rel, is_doc)) = classify(&root, p) {
                         if kind == Kind::File && doc.as_deref() != Some(rel.as_str()) {
                             continue;
                         }
-                        if is_md && structural {
+                        if is_doc && structural {
                             tree = true;
                         }
                         rels.insert(rel);
@@ -388,20 +405,22 @@ fn start_watch(app: &AppHandle, tab: &str, root: &Path, kind: Kind, doc: Option<
 /// 変更されたパスを、対応する MD の相対パスにする。(rel, MD そのものか)
 ///   docs/a.md                       → ("docs/a.md", true)
 ///   docs/.review/a.comments.json    → ("docs/a.md", false)（以前の docs/review/ も同じ）
+///   docs/.review/b.txt.comments.json → ("docs/b.txt", false)
+///   docs/b.txt / docs/c.xlsx        → (そのもの, true)（ツリーに出すもの）
 fn classify(root: &Path, p: &Path) -> Option<(String, bool)> {
     let rel = files::to_rel(root, p)?;
     let parts: Vec<&str> = rel.split('/').collect();
     let (name, dirs) = parts.split_last()?;
-    if let Some(stem) = name.strip_suffix(".comments.json") {
+    if let Some(src) = files::source_of_comments(name) {
         let (review, dirs) = dirs.split_last()?;
         if (*review != files::REVIEW_DIR && *review != files::LEGACY_REVIEW_DIR) || dirs.iter().any(|d| files::skipped(d)) {
             return None;
         }
         let mut v: Vec<String> = dirs.iter().map(|s| s.to_string()).collect();
-        v.push(format!("{stem}.md"));
+        v.push(src);
         return Some((v.join("/"), false));
     }
-    if files::is_md(name) && !dirs.iter().any(|d| files::skipped(d)) && !files::skipped(name) {
+    if files::kind_of(name).is_some() && !dirs.iter().any(|d| files::skipped(d)) && !files::skipped(name) {
         return Some((rel, true));
     }
     None
@@ -416,6 +435,20 @@ fn serve_media(app: &AppHandle, uri: &str) -> tauri::http::Response<Cow<'static,
     let path = path.split_once("://").map(|(_, r)| r).unwrap_or(path);
     let path = path.split_once('/').map(|(_, r)| r).unwrap_or(""); // ホスト名を落とす
     let Some((tab, enc)) = path.split_once('/') else { return not_found() };
+
+    // Office などのファイルのアイコン: http://mdr.localhost/_icon/<拡張子>
+    if tab == "_icon" {
+        let ext = enc.to_ascii_lowercase();
+        if !files::EXTERNAL_EXT.contains(&ext.as_str()) {
+            return not_found();
+        }
+        let Some(png) = icon::png_for_ext(&ext) else { return not_found() };
+        return tauri::http::Response::builder()
+            .header("Content-Type", "image/png")
+            .header("Cache-Control", "max-age=3600")
+            .body(Cow::Owned(png))
+            .unwrap();
+    }
     let Ok(rel) = percent_encoding::percent_decode_str(enc).decode_utf8() else { return not_found() };
 
     let state = app.state::<AppState>();
@@ -524,7 +557,8 @@ pub fn run() {
             read_comments_many,
             write_comments,
             stat_docs,
-            open_media,
+            open_file,
+            open_external,
             initial_targets,
             get_settings,
             set_settings,

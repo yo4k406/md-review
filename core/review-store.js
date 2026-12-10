@@ -3,18 +3,20 @@
  * スキル（Node の HTTP サーバ）とデスクトップ版（WebView2 の中の JS）の両方で使う。Node の API には依存しない。
  *
  * ファイルの扱いは環境ごとに違うので、呼び出し側から io として受け取る。
- *   io.listDocs()                       → [rel]（並びは問わない。ここで並べる）
- *   io.readMd(rel)                      → { text, mtime }
+ *   io.listDocs()                       → [rel]（ツリーに出すファイルすべて。種類は core/kinds.js。並びは問わない）
+ *   io.readMd(rel)                      → { text, mtime }（MD とテキスト。画像と Office などは読まない）
  *   io.readComments(rels)               → [{ rel, text, mtime }]（指摘ファイルがあるものだけ）
  *   io.writeComments(rel, text, expect) → { ok, mtime }
  *        text が null ならファイルを消す。今の更新時刻が expect（無ければ 0）と違えば書かずに ok: false
  *   io.statDocs(rels)                   → [{ rel, md_mtime, json_mtime }]（無いものは null か 0）
+ *   io.openFile(rel)                    → 既定のアプリで開く（画像と external だけ。無ければ /api/open は 501）
  *
  * 書き込みを条件付きにしているのは、Claude が JSON を直している最中に古い内容で上書きして、その変更を消さないため。
  * JSON の形式・書き戻すタイミング・ID の振り方はスキルとアプリで同じでなければならない（ここが1か所なのはそのため）。
  */
-import { splitBlocks, relink } from './blocks.js';
-import { renderBody, esc } from './render.js';
+import { splitBlocks, splitTextBlocks, relink } from './blocks.js';
+import { renderBody, renderText, renderImage, renderExternal, esc } from './render.js';
+import { kindOf, isReviewable, isOpenable, hasText } from './kinds.js';
 
 /** 次の指摘 ID（c-001 形式）。既存の最大の番号 + 1 */
 export function nextId(comments) {
@@ -62,6 +64,7 @@ export class ReviewStore {
    * @param {string} [o.mermaid]   mermaid の ESM の URL（無ければ ''）
    * @param {number} [o.statEveryMs] /api/state のたびに、この間隔より空いていれば更新時刻を確かめる（監視の取りこぼし対策）
    * @param {(rel:string)=>void} [o.onOpen] MD を初めて読み込んだとき（スキルはここで監視を始める）
+   * @param {(ext:string)=>string} [o.iconUrl] Office などのファイルのアイコン（既定のアプリのもの）の URL。無ければ画面の共通アイコン
    */
   constructor(o) {
     this.root = o.root;
@@ -73,6 +76,7 @@ export class ReviewStore {
     this.mermaid = o.mermaid || '';
     this.statEveryMs = o.statEveryMs ?? 2000;
     this.onOpen = o.onOpen || null;
+    this.iconUrl = o.iconUrl || null;
     this.onCount = null; // (未対応の合計) => void。一覧を作るたびに呼ぶ（アプリのタブの件数表示）
     this.docs = new Map(); // rel -> {blocks, comments, version, mtime, jsonMtime}
     this.all = null; // listDocs のキャッシュ（onTreeChanged で捨てる）
@@ -93,25 +97,30 @@ export class ReviewStore {
     return this.all;
   }
 
-  /** .md の追加・削除・改名があったとき */
+  /** ツリーに出すファイルの追加・削除・改名があったとき */
   onTreeChanged() {
     this.all = null;
   }
 
   async defaultDoc() {
     const all = await this.listDocs();
-    return this.firstDoc && all.includes(this.firstDoc) ? this.firstDoc : all[0] || null;
+    if (this.firstDoc && all.includes(this.firstDoc) && isReviewable(this.firstDoc)) return this.firstDoc;
+    // MD を優先し、無ければテキスト・画像。Office などは最初には出さない（開くと既定のアプリが立ち上がる印象になる）
+    return all.find((r) => kindOf(r) === 'md') || all.find((r) => kindOf(r) === 'text' || kindOf(r) === 'image') || null;
   }
 
   async docIndex() {
     const all = await this.listDocs();
     // 開いていないファイルの指摘は、あるものだけをまとめて読む
-    const files = new Map((await this.io.readComments(all.filter((r) => !this.docs.has(r)))).map((r) => [r.rel, r]));
+    const want = all.filter((r) => !this.docs.has(r) && isReviewable(r));
+    const files = new Map((want.length ? await this.io.readComments(want) : []).map((r) => [r.rel, r]));
     const out = all.map((rel) => {
       const cs = this.docs.has(rel) ? this.docs.get(rel).comments : parseComments(rel, files.get(rel)).comments;
       const i = rel.lastIndexOf('/');
       return {
         rel,
+        kind: kindOf(rel),
+        ...(this.#icon(rel) ? { icon: this.#icon(rel) } : {}),
         dir: i < 0 ? '' : rel.slice(0, i),
         name: i < 0 ? rel : rel.slice(i + 1),
         open: cs.filter((c) => c.status === 'open').length,
@@ -120,6 +129,12 @@ export class ReviewStore {
     });
     this.onCount?.(out.reduce((a, d) => a + d.open, 0));
     return out;
+  }
+
+  /** Office などのファイルのアイコンの URL（iconUrl が無ければ null） */
+  #icon(rel) {
+    if (!this.iconUrl || kindOf(rel) !== 'external') return null;
+    return this.iconUrl(rel.slice(rel.lastIndexOf('.') + 1).toLowerCase());
   }
 
   /* ---------- 指摘ファイル ---------- */
@@ -165,10 +180,14 @@ export class ReviewStore {
 
   /* ---------- ドキュメントの状態 ---------- */
   async #rebuild(rel, reason) {
-    const md = await this.io.readMd(rel);
+    const kind = kindOf(rel);
+    // 画像と Office などは中身を読まない（ブロックも無い）。更新時刻だけ見る
+    const md = hasText(rel)
+      ? await this.io.readMd(rel)
+      : { text: '', mtime: (await this.io.statDocs([rel]))[0]?.md_mtime ?? 0 };
     const first = !this.docs.has(rel);
     const d = this.docs.get(rel) || { version: 0 };
-    d.blocks = splitBlocks(md.text);
+    d.blocks = kind === 'md' ? splitBlocks(md.text) : kind === 'text' ? splitTextBlocks(md.text) : [];
     const src = d.comments?.length ? d.comments : await this.#loadInto(rel, d);
     d.comments = relink(src, d.blocks);
     d.version = (d.version || 0) + 1;
@@ -244,6 +263,19 @@ export class ReviewStore {
     const rel = url.searchParams.get('doc');
     if (!rel || !(await this.listDocs()).includes(rel)) return [400, { error: 'doc を指定してください' }];
 
+    // 既定のアプリで開く（Word・Excel・draw.io など。画像も）
+    if (url.pathname === '/api/open' && method === 'POST') {
+      if (!isOpenable(rel)) return [400, { error: 'このファイルは既定のアプリで開けません' }];
+      if (!this.io.openFile) return [501, { error: 'この環境では開けません' }];
+      try {
+        await this.io.openFile(rel);
+        return [200, { ok: true }];
+      } catch (e) {
+        return [500, { error: String(e?.message || e) }];
+      }
+    }
+    if (!isReviewable(rel)) return [400, { error: 'このファイルはレビュー画面では開けません' }];
+
     if (url.pathname === '/api/state' && method === 'GET') {
       if (Date.now() - this.lastStat > this.statEveryMs) {
         this.lastStat = Date.now();
@@ -311,6 +343,10 @@ export class ReviewStore {
   /* ---------- 描画 ---------- */
   async renderBody(rel) {
     const d = await this.ensure(rel);
+    const kind = kindOf(rel);
+    if (kind === 'text') return renderText(d.blocks);
+    if (kind === 'image') return renderImage(rel, this.mediaUrl);
+    if (kind === 'external') return renderExternal(rel, this.#icon(rel));
     const known = new Set(await this.listDocs());
     return renderBody(d.blocks, rel, { marked: this.marked, known, mediaUrl: this.mediaUrl, docUrl: this.docUrl });
   }

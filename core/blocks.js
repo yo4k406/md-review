@@ -114,6 +114,29 @@ export function splitBlocks(md) {
   }
 }
 
+/**
+ * テキストファイル（.txt / .log / .json など）をブロックに割る。空行で区切ったまとまりが1ブロック。
+ * 見出しは無いので path は空。ハッシュの作り方は MD と同じなので、紐づけ直し（relink）もそのまま効く。
+ */
+export function splitTextBlocks(text) {
+  const lines = text.replace(/^﻿/, '').split(/\r?\n/);
+  const blocks = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (!lines[i].trim()) continue;
+    const start = i;
+    while (i + 1 < lines.length && lines[i + 1].trim()) i++;
+    const raw = lines.slice(start, i + 1).join('\n');
+    const content = normalize(raw);
+    blocks.push({ type: 'text', raw, line: start + 1, content, hash: sha(content), path: [] });
+  }
+  blocks.forEach((b, idx) => {
+    b.index = idx;
+    b.prevHash = idx > 0 ? blocks[idx - 1].hash : null;
+    b.nextHash = idx < blocks.length - 1 ? blocks[idx + 1].hash : null;
+  });
+  return blocks;
+}
+
 /* ---------- 再マッチ ---------- */
 
 function bigrams(s) {

@@ -13,6 +13,16 @@ const crypto = require('node:crypto');
 // core/ はデスクトップ版と共通。ソースは C:\Dev\md-review（skill/ と core/）が正で、npm run publish-skill で発行する（ここでは直さない）
 const { ReviewStore } = require('./core/review-store.js');
 const { encodePath } = require('./core/render.js');
+const { kindOf, isReviewable, commentsName } = require('./core/kinds.js');
+
+/** 既定のアプリで開く（Word・Excel・draw.io・画像）。テストでは MD_REVIEW_NO_OPEN=1 で開いたことにするだけ */
+function openWithDefaultApp(abs) {
+  if (process.env.MD_REVIEW_NO_OPEN) return console.log(`[既定のアプリで開く] ${abs}`);
+  const { spawn } = require('node:child_process');
+  const [cmd, args] =
+    process.platform === 'win32' ? ['explorer.exe', [abs]] : process.platform === 'darwin' ? ['open', [abs]] : ['xdg-open', [abs]];
+  spawn(cmd, args, { detached: true, stdio: 'ignore' }).unref();
+}
 
 /* ---------- 引数 ---------- */
 const FORCE_BROWSER = process.argv.includes('--browser');
@@ -33,6 +43,22 @@ function liveLock(file) {
  * アプリ（md-review.exe）があれば、サーバは立てずにアプリへ渡して終わる。
  * アプリが起動中なら、そのウィンドウの新しいタブで開く（同じ対象が開いていればそのタブに切り替わる）。
  * アプリが見つからない／Windows 以外／--browser 指定のときは、これまでどおりブラウザ用のサーバを立てる。 */
+/* Word・Excel・draw.io などのファイルを直接渡されたら、レビュー画面には出せないので既定のアプリで開いて終わる */
+{
+  const t = path.resolve(POS[0] || '.');
+  if (fs.existsSync(t) && fs.statSync(t).isFile()) {
+    if (kindOf(t) === 'external') {
+      openWithDefaultApp(t);
+      console.log(`\n  既定のアプリで開きました: ${t}\n`);
+      process.exit(0);
+    }
+    if (!isReviewable(t)) {
+      console.error(`レビューできるファイル（MD・テキスト・画像）ではありません: ${t}`);
+      process.exit(1);
+    }
+  }
+}
+
 const APP_EXE = process.env.MD_REVIEW_APP || path.resolve(__dirname, '..', 'bin', 'md-review.exe');
 if (process.platform === 'win32' && !FORCE_BROWSER && fs.existsSync(APP_EXE)) {
   const { spawn } = require('node:child_process');
@@ -119,7 +145,7 @@ function listDocs() {
       if (e.name.startsWith('.') || SKIP.has(e.name)) continue;
       const full = path.join(dir, e.name);
       if (e.isDirectory()) walk(full);
-      else if (/\.md$/i.test(e.name)) out.push(path.relative(root, full).split(path.sep).join('/'));
+      else if (kindOf(e.name)) out.push(path.relative(root, full).split(path.sep).join('/'));
     }
   })(root);
   return out.sort((a, b) => a.localeCompare(b, 'ja'));
@@ -129,7 +155,7 @@ function listDocs() {
  * 以前は review/ に置いていた。そちらにしか無ければそちらを読み、書くときに .review/ へ移して review/ 側を消す。 */
 const jsonIn = (rel, dir) => {
   const abs = path.join(root, rel);
-  return path.join(path.dirname(abs), dir, path.basename(abs).replace(/\.md$/i, '') + '.comments.json');
+  return path.join(path.dirname(abs), dir, commentsName(path.basename(abs)));
 };
 const jsonPathFor = (rel) => jsonIn(rel, '.review');
 /** いま読むべき指摘ファイル（.review か、以前の review） */
@@ -190,7 +216,14 @@ const io = {
   listDocs: () => listDocs(),
   readMd: (rel) => {
     const abs = path.join(root, rel);
-    return { text: fs.readFileSync(abs, 'utf8'), mtime: fs.statSync(abs).mtimeMs };
+    const buf = fs.readFileSync(abs);
+    let text;
+    if (kindOf(rel) === 'text') {
+      // テキストは Shift_JIS のことがある。UTF-8 として読めなければ Shift_JIS として読む（BOM は残す。分割の側で落とす）
+      try { text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(buf); }
+      catch { text = new TextDecoder('shift_jis').decode(buf); }
+    } else text = buf.toString('utf8');
+    return { text, mtime: fs.statSync(abs).mtimeMs };
   },
   readComments: (rels) =>
     rels.filter((rel) => fs.existsSync(jsonCurrent(rel))).map((rel) => {
@@ -217,6 +250,12 @@ const io = {
       const md = path.join(root, rel);
       return { rel, md_mtime: fs.existsSync(md) ? fs.statSync(md).mtimeMs : null, json_mtime: statOf(jsonCurrent(rel)) };
     }),
+  // 一覧に載っているもの（store が確かめる）だけが来る。念のため対象フォルダの外は断る
+  openFile: (rel) => {
+    const abs = path.resolve(root, rel);
+    if (!abs.startsWith(root + path.sep) || !fs.existsSync(abs)) throw new Error(`開けません: ${rel}`);
+    openWithDefaultApp(abs);
+  },
 };
 
 /* MD と指摘ファイルを 800ms ごとに確かめる。変わっていれば読み直す（中で更新時刻を比べる） */
@@ -301,15 +340,17 @@ const server = http.createServer((req, res) => {
     return fs.createReadStream(abs).pipe(res);
   }
 
-  // 一覧は毎回作り直す（.md の追加・削除を拾う。監視はしていない）
+  // 一覧は毎回作り直す（ファイルの追加・削除を拾う。監視はしていない）
   store.onTreeChanged();
 
   if (url.pathname === '/' && req.method === 'GET') {
     return (async () => {
       const all = await store.listDocs();
       const rel = url.searchParams.get('doc');
-      const pick = rel && all.includes(rel) ? rel : await store.defaultDoc();
-      const html = pick ? await store.renderPage(pick, templates()) : '<p style="font-family:sans-serif;padding:40px">.md が見つかりません</p>';
+      const pick = rel && all.includes(rel) && isReviewable(rel) ? rel : await store.defaultDoc();
+      const html = pick
+        ? await store.renderPage(pick, templates())
+        : '<p style="font-family:sans-serif;padding:40px">開けるファイル（MD・テキスト・画像）が見つかりません</p>';
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       res.end(html);
     })().catch((e) => fail(res, e));
@@ -347,8 +388,8 @@ function body(req, cb) {
 /* ---------- 起動 ---------- */
 claimLock();
 const found = listDocs();
-if (!found.length) {
-  console.error(`${root} に .md がありません`);
+if (!found.some((r) => ['md', 'text', 'image'].includes(kindOf(r)))) {
+  console.error(`${root} に開けるファイル（MD・テキスト・画像）がありません`);
   process.exit(1);
 }
 
@@ -366,7 +407,8 @@ function start(port, left) {
     // バックグラウンドで起動されると Ctrl+C が届かないので、止め方を必ず出す
     const stop = process.platform === 'win32' ? `Stop-Process -Id ${process.pid} -Force` : `kill ${process.pid}`;
     console.log(`\n  レビュー: http://localhost:${port}`);
-    console.log(`  対象:     ${root}（.md ${found.length} 件）`);
+    const nMd = found.filter((r) => kindOf(r) === 'md').length;
+    console.log(`  対象:     ${root}（.md ${nMd} 件${found.length > nMd ? ` ／ ほか ${found.length - nMd} 件` : ''}）`);
     console.log(
       `  Mermaid:  ${mermaidDir ? '有効' : `無効（npm install mermaid --prefix "${path.resolve(__dirname, '..')}"）`}`
     );

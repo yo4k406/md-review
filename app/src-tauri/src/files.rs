@@ -14,6 +14,80 @@ pub fn is_md(name: &str) -> bool {
     name.to_lowercase().ends_with(".md")
 }
 
+/* ---------- ツリーに出すファイルの種類 ----------
+ * core/kinds.js と同じ表（test/kinds.test.mjs で突き合わせる）。変えたら両方直すこと */
+pub const MD_EXT: [&str; 1] = ["md"];
+pub const TEXT_EXT: [&str; 6] = ["txt", "log", "json", "yaml", "yml", "xml"];
+pub const IMAGE_EXT: [&str; 9] = ["png", "jpg", "jpeg", "gif", "svg", "webp", "avif", "bmp", "ico"];
+pub const EXTERNAL_EXT: [&str; 11] = ["docx", "doc", "xlsx", "xlsm", "xls", "csv", "pptx", "ppt", "pdf", "drawio", "dio"];
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FileKind {
+    Md,
+    Text,
+    Image,
+    External,
+}
+
+pub fn kind_of(name: &str) -> Option<FileKind> {
+    let (_, ext) = name.rsplit_once('.')?;
+    if ext.contains('/') || ext.contains('\\') {
+        return None;
+    }
+    let ext = ext.to_lowercase();
+    let e = ext.as_str();
+    if MD_EXT.contains(&e) {
+        Some(FileKind::Md)
+    } else if TEXT_EXT.contains(&e) {
+        Some(FileKind::Text)
+    } else if IMAGE_EXT.contains(&e) {
+        Some(FileKind::Image)
+    } else if EXTERNAL_EXT.contains(&e) {
+        Some(FileKind::External)
+    } else {
+        None
+    }
+}
+
+/// レビュー画面で開くもの（指摘を書けるもの）。ツリーに出すものはすべて（Office などはファイル名だけを出す）
+pub fn is_reviewable(name: &str) -> bool {
+    kind_of(name).is_some()
+}
+
+/// タブとして開けるもの（引数・ドロップ・ファイル選択）。Office などはタブにせず既定のアプリで開く
+pub fn is_tab_file(name: &str) -> bool {
+    matches!(kind_of(name), Some(FileKind::Md | FileKind::Text | FileKind::Image))
+}
+
+/// 既定のアプリで開いてよいもの
+pub fn is_openable(name: &str) -> bool {
+    matches!(kind_of(name), Some(FileKind::Image | FileKind::External))
+}
+
+/// 指摘ファイルの名前。MD は拡張子を外し（以前からの形）、それ以外は残す。a.md → a.comments.json ／ a.txt → a.txt.comments.json
+pub fn comments_name(name: &str) -> String {
+    let stem = if is_md(name) { &name[..name.len() - 3] } else { name };
+    format!("{stem}.comments.json")
+}
+
+/// 指摘ファイルの名前から元のファイル名に戻す。a.txt.comments.json → a.txt ／ a.comments.json → a.md
+pub fn source_of_comments(json_name: &str) -> Option<String> {
+    let stem = json_name.strip_suffix(".comments.json")?;
+    Some(match kind_of(stem) {
+        Some(FileKind::Text | FileKind::Image | FileKind::External) => stem.to_string(),
+        _ => format!("{stem}.md"),
+    })
+}
+
+/// テキストファイルの中身を文字列にする。UTF-8 として読めなければ Shift_JIS として読む（社内の古い .txt / .log 向け）。
+/// BOM は残す（Node の readFileSync(…, 'utf8') と同じ。ブロック分割の側で落とす）
+pub fn decode_text(bytes: &[u8]) -> String {
+    match std::str::from_utf8(bytes) {
+        Ok(s) => s.to_string(),
+        Err(_) => encoding_rs::SHIFT_JIS.decode(bytes).0.into_owned(),
+    }
+}
+
 pub fn img_mime(path: &Path) -> Option<&'static str> {
     let ext = path.extension()?.to_str()?.to_lowercase();
     Some(match ext.as_str() {
@@ -29,7 +103,7 @@ pub fn img_mime(path: &Path) -> Option<&'static str> {
     })
 }
 
-/// 配下の .md を root からの相対パス（'/' 区切り）で集める。並べ替えは画面側（スキルと同じ localeCompare）
+/// 配下のツリーに出すファイル（kind_of が Some のもの）を root からの相対パス（'/' 区切り）で集める。並べ替えは画面側（スキルと同じ localeCompare）
 pub fn list_md(root: &Path) -> Vec<String> {
     let mut out = Vec::new();
     walk(root, root, &mut out);
@@ -47,7 +121,7 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) {
         let full = e.path();
         if ft.is_dir() {
             walk(root, &full, out);
-        } else if is_md(&name) {
+        } else if kind_of(&name).is_some() {
             if let Some(rel) = to_rel(root, &full) {
                 out.push(rel);
             }
@@ -83,11 +157,10 @@ pub const LEGACY_REVIEW_DIR: &str = "review";
 
 fn json_in(md_abs: &Path, dir: &str) -> PathBuf {
     let name = md_abs.file_name().unwrap_or_default().to_string_lossy();
-    let stem = if is_md(&name) { &name[..name.len() - 3] } else { &name[..] };
-    md_abs.parent().unwrap_or(Path::new("")).join(dir).join(format!("{stem}.comments.json"))
+    md_abs.parent().unwrap_or(Path::new("")).join(dir).join(comments_name(&name))
 }
 
-/// MD に対応する指摘ファイル（書く先）: <MD のフォルダ>/.review/<名前>.comments.json
+/// ファイルに対応する指摘ファイル（書く先）: <フォルダ>/.review/<comments_name>
 pub fn json_path_for(md_abs: &Path) -> PathBuf {
     json_in(md_abs, REVIEW_DIR)
 }
@@ -157,5 +230,25 @@ mod tests {
         assert_eq!(json_current(&md), json_path_for(&md));
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn kinds_and_comment_names() {
+        assert_eq!(kind_of("a.MD"), Some(FileKind::Md));
+        assert_eq!(kind_of("x.drawio.svg"), Some(FileKind::Image));
+        assert_eq!(kind_of("a.drawio"), Some(FileKind::External));
+        assert_eq!(kind_of("a.exe"), None);
+        assert_eq!(kind_of("noext"), None);
+        assert_eq!(comments_name("a.md"), "a.comments.json");
+        assert_eq!(comments_name("a.txt"), "a.txt.comments.json");
+        assert_eq!(source_of_comments("a.txt.comments.json").as_deref(), Some("a.txt"));
+        assert_eq!(source_of_comments("v1.2.comments.json").as_deref(), Some("v1.2.md"));
+        assert_eq!(source_of_comments("表.xlsx.comments.json").as_deref(), Some("表.xlsx"));
+    }
+
+    #[test]
+    fn decode_shift_jis() {
+        assert_eq!(decode_text("あいう".as_bytes()), "あいう");
+        assert_eq!(decode_text(&[0x82, 0xa0, 0x82, 0xa2]), "あい"); // Shift_JIS の「あい」
     }
 }

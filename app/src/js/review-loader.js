@@ -47,13 +47,14 @@ Object.defineProperty(window, 'localStorage', { value: parentMdr.uiStorage(store
 const params = new URLSearchParams(location.search);
 const all = await store.listDocs();
 const asked = params.get('doc');
-const rel = asked && all.includes(asked) ? asked : await store.defaultDoc();
+const { isReviewable } = await import('../core/kinds.js');
+const rel = asked && all.includes(asked) && isReviewable(asked) ? asked : await store.defaultDoc();
 if (rel) parentMdr.docShown(tab, rel); // タブの復元で、このファイルを開き直せるように
 
 // テンプレートはシェルが起動時に読んで持っている（shell.js の loadTemplates）
 const html = rel
   ? await store.renderPage(rel, await parentMdr.templates())
-  : '<p style="font-family:sans-serif;padding:40px">.md が見つかりません</p>';
+  : '<p style="font-family:sans-serif;padding:40px">開けるファイル（MD・テキスト・画像）が見つかりません</p>';
 
 // 画面の JS は「サーバが返した HTML の中の <script>」として動く前提なので、同じ形で流し込む。
 // document.open() はウィンドウ（と上で差し替えた fetch）を保ったまま文書だけを作り直す。
@@ -82,6 +83,6 @@ document.addEventListener('click', (e) => {
   const href = a.getAttribute('href') || '';
   const { invoke } = window.parent.__TAURI__.core;
   const media = href.match(/^http:\/\/mdr\.localhost\/([^/]+)\/(.+)$/);
-  if (media) invoke('open_media', { tab: media[1], rel: decodeURIComponent(media[2]) }).catch(console.error);
+  if (media) invoke('open_file', { tab: media[1], rel: decodeURIComponent(media[2]) }).catch(console.error);
   else if (/^(https?|mailto):/i.test(href)) window.parent.__TAURI__.opener.openUrl(href).catch(console.error);
 }, true);
