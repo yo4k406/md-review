@@ -1,0 +1,323 @@
+/**
+ * 1つの対象（フォルダか MD ファイル1つ）分の「指摘の管理」。レビュー画面からの /api/* に答える。
+ * スキル（Node の HTTP サーバ）とデスクトップ版（WebView2 の中の JS）の両方で使う。Node の API には依存しない。
+ *
+ * ファイルの扱いは環境ごとに違うので、呼び出し側から io として受け取る。
+ *   io.listDocs()                       → [rel]（並びは問わない。ここで並べる）
+ *   io.readMd(rel)                      → { text, mtime }
+ *   io.readComments(rels)               → [{ rel, text, mtime }]（指摘ファイルがあるものだけ）
+ *   io.writeComments(rel, text, expect) → { ok, mtime }
+ *        text が null ならファイルを消す。今の更新時刻が expect（無ければ 0）と違えば書かずに ok: false
+ *   io.statDocs(rels)                   → [{ rel, md_mtime, json_mtime }]（無いものは null か 0）
+ *
+ * 書き込みを条件付きにしているのは、Claude が JSON を直している最中に古い内容で上書きして、その変更を消さないため。
+ * JSON の形式・書き戻すタイミング・ID の振り方はスキルとアプリで同じでなければならない（ここが1か所なのはそのため）。
+ */
+import { splitBlocks, relink } from './blocks.js';
+import { renderBody, esc } from './render.js';
+
+/** 次の指摘 ID（c-001 形式）。既存の最大の番号 + 1 */
+export function nextId(comments) {
+  const n = comments.reduce((m, c) => Math.max(m, Number(String(c.id).replace(/\D/g, '')) || 0), 0);
+  return `c-${String(n + 1).padStart(3, '0')}`;
+}
+
+/** 指摘ファイルの中身（無ければ null / undefined）を指摘の配列にする */
+export function parseComments(rel, r) {
+  if (!r) return { comments: [], mtime: 0 };
+  try {
+    const j = JSON.parse(r.text);
+    return { comments: Array.isArray(j) ? j : j.comments || [], mtime: r.mtime };
+  } catch (e) {
+    console.error(`${rel}: comments.json を読めません — ${e.message}`);
+    return { comments: [], mtime: r.mtime };
+  }
+}
+
+/** 指摘ファイルに書く文字列。指摘が無ければ null（開いただけのファイルに空 JSON を散らかさない） */
+export function commentsText(rel, comments) {
+  if (!comments.length) return null;
+  const payload = {
+    source: rel,
+    updated: new Date().toISOString(),
+    comments: comments.map(({ match, blockIndex, ...c }) => c),
+  };
+  return JSON.stringify(payload, null, 2) + '\n';
+}
+
+const parseBody = (body) => {
+  if (body && typeof body === 'object') return body;
+  try { return JSON.parse(body || '{}'); } catch { return {}; }
+};
+
+export class ReviewStore {
+  /**
+   * @param {object} o
+   * @param {string} o.root        対象のフォルダ（画面に出す）
+   * @param {string|null} o.firstDoc MD ファイル1つを開いたときのファイル名
+   * @param {object} o.io          上のファイル操作
+   * @param {object} o.marked      marked
+   * @param {(rel:string)=>string} o.mediaUrl 画像の URL
+   * @param {(rel:string, hash:string)=>string} [o.docUrl] 別の MD を開く URL
+   * @param {string} [o.mermaid]   mermaid の ESM の URL（無ければ ''）
+   * @param {number} [o.statEveryMs] /api/state のたびに、この間隔より空いていれば更新時刻を確かめる（監視の取りこぼし対策）
+   * @param {(rel:string)=>void} [o.onOpen] MD を初めて読み込んだとき（スキルはここで監視を始める）
+   */
+  constructor(o) {
+    this.root = o.root;
+    this.firstDoc = o.firstDoc || null;
+    this.io = o.io;
+    this.marked = o.marked;
+    this.mediaUrl = o.mediaUrl;
+    this.docUrl = o.docUrl || ((rel, hash) => `/?doc=${encodeURIComponent(rel)}${hash}`);
+    this.mermaid = o.mermaid || '';
+    this.statEveryMs = o.statEveryMs ?? 2000;
+    this.onOpen = o.onOpen || null;
+    this.onCount = null; // (未対応の合計) => void。一覧を作るたびに呼ぶ（アプリのタブの件数表示）
+    this.docs = new Map(); // rel -> {blocks, comments, version, mtime, jsonMtime}
+    this.all = null; // listDocs のキャッシュ（onTreeChanged で捨てる）
+    this.lastStat = 0;
+    this.queue = Promise.resolve(); // 状態を変える処理は1本ずつ
+  }
+
+  /** 読み直しと書き込みを交差させないよう、1本の列に並べる */
+  #enqueue(fn) {
+    const run = this.queue.then(fn);
+    this.queue = run.catch(() => {});
+    return run;
+  }
+
+  /* ---------- 一覧 ---------- */
+  async listDocs() {
+    if (!this.all) this.all = (await this.io.listDocs()).slice().sort((a, b) => a.localeCompare(b, 'ja'));
+    return this.all;
+  }
+
+  /** .md の追加・削除・改名があったとき */
+  onTreeChanged() {
+    this.all = null;
+  }
+
+  async defaultDoc() {
+    const all = await this.listDocs();
+    return this.firstDoc && all.includes(this.firstDoc) ? this.firstDoc : all[0] || null;
+  }
+
+  async docIndex() {
+    const all = await this.listDocs();
+    // 開いていないファイルの指摘は、あるものだけをまとめて読む
+    const files = new Map((await this.io.readComments(all.filter((r) => !this.docs.has(r)))).map((r) => [r.rel, r]));
+    const out = all.map((rel) => {
+      const cs = this.docs.has(rel) ? this.docs.get(rel).comments : parseComments(rel, files.get(rel)).comments;
+      const i = rel.lastIndexOf('/');
+      return {
+        rel,
+        dir: i < 0 ? '' : rel.slice(0, i),
+        name: i < 0 ? rel : rel.slice(i + 1),
+        open: cs.filter((c) => c.status === 'open').length,
+        total: cs.length,
+      };
+    });
+    this.onCount?.(out.reduce((a, d) => a + d.open, 0));
+    return out;
+  }
+
+  /* ---------- 指摘ファイル ---------- */
+  async #loadComments(rel) {
+    const [r] = await this.io.readComments([rel]);
+    return parseComments(rel, r && r.rel === rel ? r : null);
+  }
+
+  /** ファイルから読み、いつの内容かを d.jsonMtime に覚える */
+  async #loadInto(rel, d) {
+    const { comments, mtime } = await this.#loadComments(rel);
+    d.jsonMtime = mtime;
+    return comments;
+  }
+
+  /** 指摘ファイルに書く。false なら書いていない（外部で書き換えられていた） */
+  async #save(rel) {
+    const d = this.docs.get(rel);
+    const r = await this.io.writeComments(rel, commentsText(rel, d.comments), d.jsonMtime ?? 0);
+    if (!r.ok) {
+      console.warn(`[競合] ${rel} — 指摘ファイルが外部で書き換えられていたので、読み直してから書きます`);
+      return false;
+    }
+    d.jsonMtime = r.mtime; // 自分の書き込みを外部変更と誤認しないため
+    return true;
+  }
+
+  /**
+   * 指摘を変える操作（追加・状態変更・削除）。書く前に外部で変わっていたら、
+   * ファイルから読み直してから同じ操作をやり直す（相手の変更も自分の操作も消さない）。
+   * @param fn  (d) => [status, body]。読み直した後にもう一度呼ばれることがある
+   */
+  async #mutate(rel, fn) {
+    const d = await this.ensure(rel);
+    let res = fn(d);
+    if (res[0] !== 200) return res;
+    if (await this.#save(rel)) return res;
+    await this.#reloadComments(rel);
+    res = fn(d);
+    if (res[0] === 200 && !(await this.#save(rel))) return [409, { error: '指摘ファイルが書き換え中です。もう一度試してください' }];
+    return res;
+  }
+
+  /* ---------- ドキュメントの状態 ---------- */
+  async #rebuild(rel, reason) {
+    const md = await this.io.readMd(rel);
+    const first = !this.docs.has(rel);
+    const d = this.docs.get(rel) || { version: 0 };
+    d.blocks = splitBlocks(md.text);
+    const src = d.comments?.length ? d.comments : await this.#loadInto(rel, d);
+    d.comments = relink(src, d.blocks);
+    d.version = (d.version || 0) + 1;
+    d.mtime = md.mtime;
+    this.docs.set(rel, d);
+    // 紐づけ直したアンカーを書き戻す。外部で JSON が書き換えられていたら、そちらを読み直して紐づけ直してから書く
+    if (!(await this.#save(rel))) {
+      d.comments = relink(await this.#loadInto(rel, d), d.blocks);
+      await this.#save(rel); // ここでも負けたら次の確認で拾う
+    }
+    if (first) this.onOpen?.(rel);
+    const tally = d.comments.reduce((a, c) => ((a[c.match.how] = (a[c.match.how] || 0) + 1), a), {});
+    console.log(`[${reason}] ${rel} — ブロック ${d.blocks.length} / 指摘 ${d.comments.length}` + (d.comments.length ? ` ${JSON.stringify(tally)}` : ''));
+  }
+
+  async #reloadComments(rel) {
+    const d = this.docs.get(rel);
+    const { comments, mtime } = await this.#loadComments(rel);
+    d.comments = relink(comments, d.blocks);
+    d.version++;
+    d.jsonMtime = mtime;
+    console.log(`[指摘の外部更新] ${rel} — ${d.comments.length} 件を読み直しました`);
+  }
+
+  /** MD を読み込んでいなければ読み込む */
+  async ensure(rel) {
+    if (!this.docs.has(rel)) await this.#rebuild(rel, '読み込み');
+    return this.docs.get(rel);
+  }
+
+  /** 外部での変更を確かめて読み直す（監視からの通知で呼ぶ）。読み直した rel の一覧を返す */
+  refresh(rels) {
+    return this.#enqueue(() => this.#refresh(rels));
+  }
+
+  /** 更新時刻が自分の知っている値と違うときだけ動く */
+  async #refresh(rels) {
+    const changed = [];
+    const opened = rels.filter((r) => this.docs.has(r));
+    if (!opened.length) return changed;
+    for (const s of await this.io.statDocs(opened)) {
+      const d = this.docs.get(s.rel);
+      if (!d || !s.md_mtime) continue; // 消えた。一覧の更新で外れる
+      const jsonChanged = s.json_mtime && s.json_mtime !== d.jsonMtime;
+      if (s.md_mtime !== d.mtime) {
+        // MD と JSON が同時に変わった（Claude が直して返信を書いた、など）ときは、
+        // メモリ上の古い指摘で紐づけ直さず、ファイルから読ませる
+        if (jsonChanged) d.comments = [];
+        await this.#rebuild(s.rel, 'MD更新');
+        changed.push(s.rel);
+      } else if (jsonChanged) {
+        await this.#reloadComments(s.rel);
+        changed.push(s.rel);
+      }
+    }
+    return changed;
+  }
+
+  /* ---------- /api ---------- */
+  /**
+   * レビュー画面からの /api/* に答える。戻り値は [status, body]（body はそのまま JSON にする値）
+   * @param {URL} url
+   * @param {string} method
+   * @param {string|object} [body]
+   */
+  handle(url, method, body) {
+    return this.#enqueue(() => this.#handle(url, method, body));
+  }
+
+  async #handle(url, method, body) {
+    if (url.pathname === '/api/docs') return [200, { root: this.root, docs: await this.docIndex() }];
+
+    const rel = url.searchParams.get('doc');
+    if (!rel || !(await this.listDocs()).includes(rel)) return [400, { error: 'doc を指定してください' }];
+
+    if (url.pathname === '/api/state' && method === 'GET') {
+      if (Date.now() - this.lastStat > this.statEveryMs) {
+        this.lastStat = Date.now();
+        await this.#refresh([rel]); // いまは列の中にいるので、列に並ばない方を呼ぶ
+      }
+      const d = await this.ensure(rel);
+      return [200, { version: d.version, comments: d.comments, blocks: d.blocks.length }];
+    }
+
+    if (url.pathname === '/api/comments' && method === 'POST') {
+      const data = parseBody(body);
+      return this.#mutate(rel, (d) => {
+        const b = d.blocks[data.blockIndex];
+        if (!b) return [400, { error: 'unknown block' }];
+        const c = {
+          id: nextId(d.comments),
+          body: String(data.body || '').trim(),
+          quote: String(data.quote || '').trim() || null,
+          status: 'open',
+          created: new Date().toISOString(),
+          anchor: { hash: b.hash, index: b.index, type: b.type, path: b.path, prevHash: b.prevHash, nextHash: b.nextHash, content: b.content },
+        };
+        d.comments.push({ ...c, blockIndex: b.index, match: { how: 'exact', score: 1 } });
+        return [200, c];
+      });
+    }
+
+    const m = url.pathname.match(/^\/api\/comments\/([\w-]+)$/);
+    if (m && method === 'DELETE') {
+      return this.#mutate(rel, (d) => {
+        if (!d.comments.some((x) => x.id === m[1])) return [404, { error: 'not found' }];
+        d.comments = d.comments.filter((x) => x.id !== m[1]);
+        return [200, { ok: true }];
+      });
+    }
+    if (m && method === 'PATCH') {
+      const data = parseBody(body);
+      return this.#mutate(rel, (d) => {
+        const c = d.comments.find((x) => x.id === m[1]);
+        if (!c) return [404, { error: 'not found' }];
+        for (const k of ['status', 'body', 'reply']) if (k in data) c[k] = data[k];
+        c.updated = new Date().toISOString();
+        return [200, c];
+      });
+    }
+    return [404, { error: 'not found' }];
+  }
+
+  /* ---------- 描画 ---------- */
+  async renderBody(rel) {
+    const d = await this.ensure(rel);
+    const known = new Set(await this.listDocs());
+    return renderBody(d.blocks, rel, { marked: this.marked, known, mediaUrl: this.mediaUrl, docUrl: this.docUrl });
+  }
+
+  /**
+   * レビュー画面の HTML 全体を作る。
+   * @param {{html:string, css:string, js:string}} tpl  templates の review.html / review.css / review.client.js
+   */
+  renderPage(rel, tpl) {
+    return this.#enqueue(() => this.#renderPage(rel, tpl)); // 読み込み（書き戻しを含む）を /api と交差させない
+  }
+
+  async #renderPage(rel, tpl) {
+    // 置換値に $ が含まれると特殊記号として解釈されるので必ず関数で返す。同じ印が複数あるので replaceAll
+    const fill = (s, k, v) => s.replaceAll(k, () => v);
+    let html = tpl.html;
+    html = fill(html, '{{TITLE}}', esc(rel.split('/').pop()));
+    html = fill(html, '{{ROOT}}', esc(this.root));
+    html = fill(html, '{{DOC}}', esc(rel));
+    html = fill(html, '{{MERMAID}}', this.mermaid);
+    html = fill(html, '{{CSS}}', tpl.css);
+    html = fill(html, '{{BODY}}', await this.renderBody(rel));
+    html = fill(html, '{{JS}}', tpl.js);
+    return html;
+  }
+}

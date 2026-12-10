@@ -11,8 +11,8 @@ const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 // core/ はデスクトップ版と共通。ソースは C:\Dev\md-review（skill/ と core/）が正で、npm run publish-skill で発行する（ここでは直さない）
-const { splitBlocks, relink } = require('./core/blocks.js');
-const { renderBody: renderBlocks, encodePath } = require('./core/render.js');
+const { ReviewStore } = require('./core/review-store.js');
+const { encodePath } = require('./core/render.js');
 
 /* ---------- 引数 ---------- */
 const FORCE_BROWSER = process.argv.includes('--browser');
@@ -168,99 +168,48 @@ function writeLock(port) {
   for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => process.exit(0));
 }
 
-/* ---------- ドキュメントごとの状態 ---------- */
-const docs = new Map(); // rel -> {blocks, comments, version, mtime, jsonMtime}
+/* ---------- 指摘の管理（core/review-store.js。デスクトップ版と共通） ----------
+ * ここで決めるのはファイルの扱い（fs）と、この画面での URL の形だけ。 */
+const statOf = (p) => (fs.existsSync(p) ? fs.statSync(p).mtimeMs : 0);
+const io = {
+  listDocs: () => listDocs(),
+  readMd: (rel) => {
+    const abs = path.join(root, rel);
+    return { text: fs.readFileSync(abs, 'utf8'), mtime: fs.statSync(abs).mtimeMs };
+  },
+  readComments: (rels) =>
+    rels.filter((rel) => fs.existsSync(jsonPathFor(rel))).map((rel) => {
+      const p = jsonPathFor(rel);
+      return { rel, text: fs.readFileSync(p, 'utf8'), mtime: fs.statSync(p).mtimeMs };
+    }),
+  // 最後に読んだときの更新時刻（expect）と今が違えば書かない。Claude が JSON を直している最中に上書きしないため
+  writeComments: (rel, text, expect) => {
+    const p = jsonPathFor(rel);
+    if (statOf(p) !== expect) return { ok: false, mtime: statOf(p) };
+    if (text === null) {
+      if (fs.existsSync(p)) fs.unlinkSync(p); // 開いただけのファイルに空JSONを散らかさない
+      return { ok: true, mtime: 0 };
+    }
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    fs.writeFileSync(p, text, 'utf8');
+    return { ok: true, mtime: statOf(p) };
+  },
+  statDocs: (rels) =>
+    rels.map((rel) => {
+      const md = path.join(root, rel);
+      return { rel, md_mtime: fs.existsSync(md) ? fs.statSync(md).mtimeMs : null, json_mtime: statOf(jsonPathFor(rel)) };
+    }),
+};
 
-function loadComments(rel) {
-  const p = jsonPathFor(rel);
-  if (!fs.existsSync(p)) return [];
-  try {
-    const j = JSON.parse(fs.readFileSync(p, 'utf8'));
-    return Array.isArray(j) ? j : j.comments || [];
-  } catch (e) {
-    console.error(`${rel}: comments.json を読めません — ${e.message}`);
-    return [];
-  }
-}
-
-function saveComments(rel) {
-  const d = docs.get(rel);
-  const p = jsonPathFor(rel);
-  if (!d.comments.length) {
-    if (fs.existsSync(p)) fs.unlinkSync(p); // 開いただけのファイルに空JSONを散らかさない
-    d.jsonMtime = 0;
-    return;
-  }
-  fs.mkdirSync(path.dirname(p), { recursive: true });
-  const payload = {
-    source: rel,
-    updated: new Date().toISOString(),
-    comments: d.comments.map(({ match, blockIndex, ...c }) => c),
-  };
-  fs.writeFileSync(p, JSON.stringify(payload, null, 2) + '\n', 'utf8');
-  d.jsonMtime = fs.statSync(p).mtimeMs; // 自分の書き込みを外部変更と誤認しないため
-}
-
-function rebuild(rel, reason) {
-  const abs = path.join(root, rel);
-  const d = docs.get(rel) || { version: 0 };
-  d.blocks = splitBlocks(fs.readFileSync(abs, 'utf8'));
-  d.comments = relink(d.comments?.length ? d.comments : loadComments(rel), d.blocks);
-  d.version = (d.version || 0) + 1;
-  d.mtime = fs.statSync(abs).mtimeMs;
-  docs.set(rel, d);
-  saveComments(rel);
-  watch(rel);
-
-  const tally = d.comments.reduce((a, c) => ((a[c.match.how] = (a[c.match.how] || 0) + 1), a), {});
-  console.log(
-    `[${reason}] ${rel} — ブロック ${d.blocks.length} / 指摘 ${d.comments.length}` +
-      (d.comments.length ? ` ${JSON.stringify(tally)}` : '')
-  );
-}
-
-function reloadComments(rel) {
-  const d = docs.get(rel);
-  d.comments = relink(loadComments(rel), d.blocks);
-  d.version++;
-  d.jsonMtime = fs.existsSync(jsonPathFor(rel)) ? fs.statSync(jsonPathFor(rel)).mtimeMs : 0;
-  console.log(`[指摘の外部更新] ${rel} — ${d.comments.length} 件を読み直しました`);
-}
-
-const watched = new Set();
+/* MD と指摘ファイルを 800ms ごとに確かめる。変わっていれば読み直す（中で更新時刻を比べる） */
 function watch(rel) {
-  if (watched.has(rel)) return;
-  watched.add(rel);
-  fs.watchFile(path.join(root, rel), { interval: 800 }, (cur) => {
-    if (cur.mtimeMs !== docs.get(rel)?.mtime) rebuild(rel, 'MD更新');
-  });
-  fs.watchFile(jsonPathFor(rel), { interval: 800 }, (cur) => {
-    if (cur.mtimeMs && cur.mtimeMs !== docs.get(rel)?.jsonMtime) reloadComments(rel);
-  });
-}
-
-function ensure(rel) {
-  if (!docs.has(rel)) rebuild(rel, '読み込み');
-  return docs.get(rel);
-}
-
-/** 一覧用。開いていないファイルは JSON を数えるだけで済ませる */
-function docIndex() {
-  return listDocs().map((rel) => {
-    const cs = docs.has(rel) ? docs.get(rel).comments : loadComments(rel);
-    return {
-      rel,
-      dir: path.dirname(rel) === '.' ? '' : path.dirname(rel),
-      name: path.basename(rel),
-      open: cs.filter((c) => c.status === 'open').length,
-      total: cs.length,
-    };
-  });
+  const check = () => store.refresh([rel]).catch((e) => console.error(e));
+  fs.watchFile(path.join(root, rel), { interval: 800 }, check);
+  fs.watchFile(jsonPathFor(rel), { interval: 800 }, check);
 }
 
 /* ---------- HTML ---------- */
 const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
-const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 /* ---------- 画像 ----------
  * ページの URL は常に "/" なので、MD に書かれた相対パスをそのまま出すと
@@ -274,36 +223,19 @@ const IMG_MIME = {
   '.bmp': 'image/bmp', '.ico': 'image/x-icon',
 };
 
-/* ---------- 本文の描画 ----------
- * 見出し id・画像パス・リンクの書き換えは core/render.js（デスクトップ版と共通）。
- * ここで決めるのは、この画面での URL の形だけ。 */
-const mediaUrl = (rel) => MEDIA_BASE + encodePath(rel);
-const docUrl = (rel, hash) => `/?doc=${encodeURIComponent(rel)}${hash}`;
-
-function renderBody(rel) {
-  return renderBlocks(ensure(rel).blocks, rel, { marked, known: new Set(listDocs()), mediaUrl, docUrl });
-}
-
-function renderPage(rel) {
-  // 置換値に $ が含まれると特殊記号として解釈されるので必ず関数で返す。同じ印が複数あるので replaceAll
-  const fill = (s, k, v) => s.replaceAll(k, () => v);
-  let html = read('templates/review.html');
-  html = fill(html, '{{TITLE}}', esc(path.basename(rel)));
-  html = fill(html, '{{ROOT}}', esc(root));
-  html = fill(html, '{{DOC}}', esc(rel));
-  html = fill(html, '{{MERMAID}}', MERMAID_ENTRY);
-  html = fill(html, '{{CSS}}', read('templates/review.css'));
-  html = fill(html, '{{BODY}}', renderBody(rel));
-  html = fill(html, '{{JS}}', read('templates/review.client.js'));
-  return html;
-}
+const store = new ReviewStore({
+  root,
+  firstDoc,
+  io,
+  marked,
+  mediaUrl: (rel) => MEDIA_BASE + encodePath(rel),
+  docUrl: (rel, hash) => `/?doc=${encodeURIComponent(rel)}${hash}`,
+  mermaid: MERMAID_ENTRY,
+  onOpen: watch,
+});
+const templates = () => ({ html: read('templates/review.html'), css: read('templates/review.css'), js: read('templates/review.client.js') });
 
 /* ---------- サーバ ---------- */
-function nextId(comments) {
-  const n = comments.reduce((m, c) => Math.max(m, Number(String(c.id).replace(/\D/g, '')) || 0), 0);
-  return `c-${String(n + 1).padStart(3, '0')}`;
-}
-
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost');
   const send = (code, obj) => {
@@ -350,72 +282,46 @@ const server = http.createServer((req, res) => {
     return fs.createReadStream(abs).pipe(res);
   }
 
-  const all = listDocs();
-  const rel = url.searchParams.get('doc');
-  const valid = rel && all.includes(rel);
+  // 一覧は毎回作り直す（.md の追加・削除を拾う。監視はしていない）
+  store.onTreeChanged();
 
   if (url.pathname === '/' && req.method === 'GET') {
-    const pick = valid ? rel : firstDoc && all.includes(firstDoc) ? firstDoc : all[0];
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-    return res.end(pick ? renderPage(pick) : '<p style="font-family:sans-serif;padding:40px">.md が見つかりません</p>');
+    return (async () => {
+      const all = await store.listDocs();
+      const rel = url.searchParams.get('doc');
+      const pick = rel && all.includes(rel) ? rel : await store.defaultDoc();
+      const html = pick ? await store.renderPage(pick, templates()) : '<p style="font-family:sans-serif;padding:40px">.md が見つかりません</p>';
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(html);
+    })().catch((e) => fail(res, e));
   }
 
-  if (url.pathname === '/api/docs') return send(200, { root, docs: docIndex() });
-
-  if (!valid && url.pathname.startsWith('/api/')) return send(400, { error: 'doc を指定してください' });
-
-  if (url.pathname === '/api/state' && req.method === 'GET') {
-    const d = ensure(rel);
-    return send(200, { version: d.version, comments: d.comments, blocks: d.blocks.length });
-  }
-
-  if (url.pathname === '/api/comments' && req.method === 'POST') {
-    return body(req, (data) => {
-      const d = ensure(rel);
-      const b = d.blocks[data.blockIndex];
-      if (!b) return send(400, { error: 'unknown block' });
-      const c = {
-        id: nextId(d.comments),
-        body: String(data.body || '').trim(),
-        quote: String(data.quote || '').trim() || null,
-        status: 'open',
-        created: new Date().toISOString(),
-        anchor: { hash: b.hash, index: b.index, type: b.type, path: b.path, prevHash: b.prevHash, nextHash: b.nextHash, content: b.content },
-      };
-      d.comments.push({ ...c, blockIndex: b.index, match: { how: 'exact', score: 1 } });
-      saveComments(rel);
-      return send(200, c);
-    });
-  }
-
-  const m = url.pathname.match(/^\/api\/comments\/([\w-]+)$/);
-  if (m) {
-    const d = ensure(rel);
-    const c = d.comments.find((x) => x.id === m[1]);
-    if (!c) return send(404, { error: 'not found' });
-    if (req.method === 'DELETE') {
-      d.comments = d.comments.filter((x) => x.id !== m[1]);
-      saveComments(rel);
-      return send(200, { ok: true });
-    }
-    if (req.method === 'PATCH') {
-      return body(req, (data) => {
-        for (const k of ['status', 'body', 'reply']) if (k in data) c[k] = data[k];
-        c.updated = new Date().toISOString();
-        saveComments(rel);
-        return send(200, c);
-      });
-    }
+  if (url.pathname.startsWith('/api/')) {
+    return body(req, async (data) => {
+      const [code, obj] = await store.handle(url, req.method, data);
+      send(code, obj);
+    }).catch((e) => fail(res, e));
   }
 
   res.writeHead(404).end('not found');
 });
 
+function fail(res, e) {
+  console.error(e);
+  if (!res.headersSent) res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+  res.end(String(e && e.message));
+}
+
+/** 本文を読み終えてから cb(JSON) を呼ぶ。cb の Promise を返す */
 function body(req, cb) {
-  let buf = '';
-  req.on('data', (d) => (buf += d));
-  req.on('end', () => {
-    try { cb(JSON.parse(buf || '{}')); } catch { cb({}); }
+  return new Promise((resolve, reject) => {
+    let buf = '';
+    req.on('data', (d) => (buf += d));
+    req.on('end', () => {
+      let data;
+      try { data = JSON.parse(buf || '{}'); } catch { data = {}; }
+      Promise.resolve(cb(data)).then(resolve, reject);
+    });
   });
 }
 
@@ -426,9 +332,8 @@ if (!found.length) {
   console.error(`${root} に .md がありません`);
   process.exit(1);
 }
-if (firstDoc) ensure(firstDoc);
 
-(function start(port, left) {
+function start(port, left) {
   // listen(port, cb) の cb は listening リスナーとして残り、リトライ時に古い分まで発火するので毎回外す
   server.removeAllListeners('error');
   server.removeAllListeners('listening');
@@ -450,4 +355,10 @@ if (firstDoc) ensure(firstDoc);
     console.log(`             （手元のターミナルで動かしているなら Ctrl+C でも可）\n`);
   });
   server.listen(port);
-})(wantPort, 20);
+}
+
+// ファイルを渡されたときは、先に読み込んでから待ち受ける（最初の要求と読み込みを交差させない）
+(firstDoc ? store.ensure(firstDoc) : Promise.resolve()).then(
+  () => start(wantPort, 20),
+  (e) => { console.error(e); process.exit(1); }
+);
