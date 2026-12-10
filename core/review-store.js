@@ -50,6 +50,8 @@ export function commentsText(rel, comments) {
   return JSON.stringify(payload, null, 2) + '\n';
 }
 
+const errText = (e) => String(e?.message || e);
+
 const parseBody = (body) => {
   if (body && typeof body === 'object') return body;
   try { return JSON.parse(body || '{}'); } catch { return {}; }
@@ -168,9 +170,12 @@ export class ReviewStore {
   }
 
   /* ---------- 指摘ファイル ---------- */
+  /** 読めない・JSON として壊れている（書いている途中など）ときは投げる。「指摘ゼロ」として扱うと全部消える */
   async #loadComments(rel) {
     const [r] = await this.io.readComments([rel]);
-    return parseComments(rel, r && r.rel === rel ? r : null);
+    const hit = r && r.rel === rel ? r : null;
+    if (hit) JSON.parse(hit.text); // 壊れていれば SyntaxError
+    return parseComments(rel, hit);
   }
 
   /** ファイルから読み、いつの内容かを d.jsonMtime に覚える */
@@ -195,21 +200,39 @@ export class ReviewStore {
   /**
    * 指摘を変える操作（追加・状態変更・削除）。書く前に外部で変わっていたら、
    * ファイルから読み直してから同じ操作をやり直す（相手の変更も自分の操作も消さない）。
+   * ファイルに書けたときだけメモリに残す。書けなければ操作の前に戻してエラーを返す
+   * （メモリにだけ指摘が残ると、画面には出るのにファイルには無く、次に読み直したときに消える）。
    * @param fn  (d) => [status, body]。読み直した後にもう一度呼ばれることがある
    */
   async #mutate(rel, fn) {
     const d = await this.ensure(rel);
-    let res = fn(d);
-    if (res[0] !== 200) return res;
-    if (await this.#save(rel)) return res;
-    await this.#reloadComments(rel);
-    res = fn(d);
-    if (res[0] === 200 && !(await this.#save(rel))) return [409, { error: '指摘ファイルが書き換え中です。もう一度試してください' }];
-    return res;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        if (attempt) await this.#reloadComments(rel);
+      } catch (e) {
+        return [503, { error: `指摘ファイルを読めませんでした（ほかのアプリが使用中の可能性があります）— ${errText(e)}` }];
+      }
+      const before = d.comments;
+      d.comments = before.map((c) => ({ ...c })); // fn はこの写しを書き換える
+      const res = fn(d);
+      if (res[0] !== 200) { d.comments = before; return res; }
+      let ok;
+      try {
+        ok = await this.#save(rel);
+      } catch (e) {
+        d.comments = before;
+        console.error(`[書き込み失敗] ${rel} — ${errText(e)}`);
+        return [503, { error: `指摘ファイルに書き込めませんでした（ほかのアプリが使用中の可能性があります）— ${errText(e)}` }];
+      }
+      if (ok) return res;
+      d.comments = before;
+    }
+    return [409, { error: '指摘ファイルが書き換え中です。もう一度試してください' }];
   }
 
   /* ---------- ドキュメントの状態 ---------- */
-  async #rebuild(rel, reason) {
+  /** @param reload 指摘もファイルから読み直す（MD と JSON が同時に変わったとき） */
+  async #rebuild(rel, reason, reload = false) {
     const kind = kindOf(rel);
     // 画像と Office などは中身を読まない（ブロックも無い）。更新時刻だけ見る
     const md = hasText(rel)
@@ -218,15 +241,30 @@ export class ReviewStore {
     const first = !this.docs.has(rel);
     const d = this.docs.get(rel) || { version: 0 };
     d.blocks = kind === 'md' ? splitBlocks(md.text) : kind === 'text' ? splitTextBlocks(md.text) : [];
-    const src = d.comments?.length ? d.comments : await this.#loadInto(rel, d);
+    let src = d.comments || [];
+    if (reload || !src.length) {
+      try {
+        src = await this.#loadInto(rel, d);
+      } catch (e) {
+        // 読めない（使用中・書きかけ）。手元の指摘で表示を続け、更新時刻をあり得ない値にして
+        // 書き込みを止める（読めない JSON を上書きしない）。次の確認で読み直す
+        console.error(`[読み込み失敗] ${rel} — ${errText(e)}`);
+        d.jsonMtime = -1;
+      }
+    }
     d.comments = relink(src, d.blocks);
     d.version = (d.version || 0) + 1;
     d.mtime = md.mtime;
     this.docs.set(rel, d);
     // 紐づけ直したアンカーを書き戻す。外部で JSON が書き換えられていたら、そちらを読み直して紐づけ直してから書く
-    if (!(await this.#save(rel))) {
-      d.comments = relink(await this.#loadInto(rel, d), d.blocks);
-      await this.#save(rel); // ここでも負けたら次の確認で拾う
+    // 書けなくても表示は続ける（アンカーの書き戻しは次に書けたときでよい）
+    try {
+      if (!(await this.#save(rel))) {
+        d.comments = relink(await this.#loadInto(rel, d), d.blocks);
+        await this.#save(rel); // ここでも負けたら次の確認で拾う
+      }
+    } catch (e) {
+      console.warn(`[書き戻し失敗] ${rel} — ${errText(e)}`);
     }
     if (first) this.onOpen?.(rel);
     const tally = d.comments.reduce((a, c) => ((a[c.match.how] = (a[c.match.how] || 0) + 1), a), {});
@@ -262,15 +300,19 @@ export class ReviewStore {
       const d = this.docs.get(s.rel);
       if (!d || !s.md_mtime) continue; // 消えた。一覧の更新で外れる
       const jsonChanged = s.json_mtime && s.json_mtime !== d.jsonMtime;
-      if (s.md_mtime !== d.mtime) {
-        // MD と JSON が同時に変わった（Claude が直して返信を書いた、など）ときは、
-        // メモリ上の古い指摘で紐づけ直さず、ファイルから読ませる
-        if (jsonChanged) d.comments = [];
-        await this.#rebuild(s.rel, 'MD更新');
-        changed.push(s.rel);
-      } else if (jsonChanged) {
-        await this.#reloadComments(s.rel);
-        changed.push(s.rel);
+      try {
+        if (s.md_mtime !== d.mtime) {
+          // MD と JSON が同時に変わった（Claude が直して返信を書いた、など）ときは、
+          // メモリ上の古い指摘で紐づけ直さず、ファイルから読ませる
+          await this.#rebuild(s.rel, 'MD更新', jsonChanged);
+          changed.push(s.rel);
+        } else if (jsonChanged) {
+          await this.#reloadComments(s.rel);
+          changed.push(s.rel);
+        }
+      } catch (e) {
+        // 読めなかった（使用中など）。手元の内容のまま、次の確認でまた試す
+        console.warn(`[読み直し失敗] ${s.rel} — ${errText(e)}`);
       }
     }
     return changed;
@@ -329,7 +371,8 @@ export class ReviewStore {
     if (url.pathname === '/api/state' && method === 'GET') {
       if (Date.now() - this.lastStat > this.statEveryMs) {
         this.lastStat = Date.now();
-        await this.#refresh([rel]); // いまは列の中にいるので、列に並ばない方を呼ぶ
+        // いまは列の中にいるので、列に並ばない方を呼ぶ。読めなければ今の内容で答え、次の確認でまた試す
+        try { await this.#refresh([rel]); } catch (e) { console.warn(`[確認失敗] ${rel} — ${errText(e)}`); }
       }
       const d = await this.ensure(rel);
       return [200, { version: d.version, comments: d.comments, blocks: d.blocks.length }];

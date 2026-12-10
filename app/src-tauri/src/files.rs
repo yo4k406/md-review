@@ -242,14 +242,32 @@ pub fn mtime(p: &Path) -> Option<f64> {
     Some(m.duration_since(UNIX_EPOCH).ok()?.as_secs_f64() * 1000.0)
 }
 
+/// 一時的なロックで失敗したら、少し待ってやり直す。
+/// OneDrive の同期や、ほかのアプリ（Claude の編集、エディタ）が掴んでいる間は
+/// 読み書き・差し替えが「アクセスが拒否されました」「別のプロセスが使用中」で失敗する。
+/// 無いファイル（NotFound）はやり直しても変わらないので、すぐ返す
+pub fn retry_io<T>(mut f: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    const TRIES: u32 = 10;
+    let mut n = 0;
+    loop {
+        match f() {
+            Err(e) if n + 1 < TRIES && e.kind() != std::io::ErrorKind::NotFound => {
+                n += 1;
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            r => return r,
+        }
+    }
+}
+
 /// 書いてから差し替える（書きかけの JSON を Claude やスキルに読ませない）
 pub fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("フォルダを作れません: {e}"))?;
     }
     let tmp = path.with_extension(format!("json.tmp-{}", std::process::id()));
-    std::fs::write(&tmp, text).map_err(|e| format!("書き込めません: {} — {e}", path.display()))?;
-    std::fs::rename(&tmp, path).map_err(|e| {
+    retry_io(|| std::fs::write(&tmp, text)).map_err(|e| format!("書き込めません: {} — {e}", path.display()))?;
+    retry_io(|| std::fs::rename(&tmp, path)).map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
         format!("書き込めません: {} — {e}", path.display())
     })

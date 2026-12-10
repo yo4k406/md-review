@@ -213,7 +213,7 @@ fn read_md(state: State<AppState>, tab: String, rel: String) -> Result<Text, Str
 #[tauri::command]
 fn read_comments(state: State<AppState>, tab: String, rel: String) -> Result<Option<Text>, String> {
     let p = files::json_current(&state.md(&tab, &rel)?);
-    match std::fs::read(&p) {
+    match files::retry_io(|| std::fs::read(&p)) {
         Ok(bytes) => Ok(Some(Text { text: String::from_utf8_lossy(&bytes).into_owned(), mtime: files::mtime(&p).unwrap_or(0.0) })),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(format!("指摘ファイルを読めません: {} — {e}", p.display())),
@@ -229,13 +229,20 @@ struct CommentsOf {
 
 /// 複数の MD の指摘ファイルを1回で読む。あるものだけを返す（ツリーの件数表示用。
 /// 1件ずつ呼ぶと、1000 ファイルのフォルダでは一覧を取るたびに 1000 回の呼び出しになる）
+/// 1件だけ頼まれたとき（開いているファイルの読み直し）は、読めなければエラーにする。
+/// 「無い」と同じに扱うと、使用中で読めなかっただけで指摘が全部消えたことになる
 #[tauri::command]
 fn read_comments_many(state: State<AppState>, tab: String, rels: Vec<String>) -> Result<Vec<CommentsOf>, String> {
+    let strict = rels.len() == 1;
     let mut out = Vec::new();
     for rel in rels {
         let p = files::json_current(&state.md(&tab, &rel)?);
-        if let Ok(bytes) = std::fs::read(&p) {
-            out.push(CommentsOf { text: String::from_utf8_lossy(&bytes).into_owned(), mtime: files::mtime(&p).unwrap_or(0.0), rel });
+        let read = if strict { files::retry_io(|| std::fs::read(&p)) } else { std::fs::read(&p) };
+        match read {
+            Ok(bytes) => out.push(CommentsOf { text: String::from_utf8_lossy(&bytes).into_owned(), mtime: files::mtime(&p).unwrap_or(0.0), rel }),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) if strict => return Err(format!("指摘ファイルを読めません: {} — {e}", p.display())),
+            Err(_) => {}
         }
     }
     Ok(out)
@@ -272,7 +279,7 @@ fn write_comments(state: State<AppState>, tab: String, rel: String, text: Option
         }
         None => {
             if cur.exists() {
-                std::fs::remove_file(&cur).map_err(|e| format!("消せません: {} — {e}", cur.display()))?;
+                files::retry_io(|| std::fs::remove_file(&cur)).map_err(|e| format!("消せません: {} — {e}", cur.display()))?;
             }
             if legacy {
                 files::drop_legacy(&cur);

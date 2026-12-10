@@ -199,6 +199,15 @@ function writeLock(port) {
 /* ---------- 指摘の管理（core/review-store.js。デスクトップ版と共通） ----------
  * ここで決めるのはファイルの扱い（fs）と、この画面での URL の形だけ。 */
 const statOf = (p) => (fs.existsSync(p) ? fs.statSync(p).mtimeMs : 0);
+/** 一時的なロック（OneDrive の同期、ほかのアプリが使用中）で失敗したら、少し待ってやり直す。無いファイルはすぐ投げる */
+function retryIo(fn) {
+  for (let n = 1; ; n++) {
+    try { return fn(); } catch (e) {
+      if (n >= 10 || e.code === 'ENOENT') throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+    }
+  }
+}
 const io = {
   listDocs: (all) => (all ? listAll() : listDocs()),
   readMd: (rel) => {
@@ -215,7 +224,7 @@ const io = {
   readComments: (rels) =>
     rels.filter((rel) => fs.existsSync(jsonCurrent(rel))).map((rel) => {
       const p = jsonCurrent(rel);
-      return { rel, text: fs.readFileSync(p, 'utf8'), mtime: fs.statSync(p).mtimeMs };
+      return { rel, text: retryIo(() => fs.readFileSync(p, 'utf8')), mtime: fs.statSync(p).mtimeMs };
     }),
   // 最後に読んだときの更新時刻（expect）と今が違えば書かない。Claude が JSON を直している最中に上書きしないため
   writeComments: (rel, text, expect) => {
@@ -223,12 +232,12 @@ const io = {
     const cur = jsonCurrent(rel);
     if (statOf(cur) !== expect) return { ok: false, mtime: statOf(cur) };
     if (text === null) {
-      if (fs.existsSync(cur)) fs.unlinkSync(cur); // 開いただけのファイルに空JSONを散らかさない
+      if (fs.existsSync(cur)) retryIo(() => fs.unlinkSync(cur)); // 開いただけのファイルに空JSONを散らかさない
       if (cur !== p) dropLegacy(cur);
       return { ok: true, mtime: 0 };
     }
     fs.mkdirSync(path.dirname(p), { recursive: true });
-    fs.writeFileSync(p, text, 'utf8');
+    retryIo(() => fs.writeFileSync(p, text, 'utf8'));
     if (cur !== p) dropLegacy(cur);
     return { ok: true, mtime: statOf(p) };
   },

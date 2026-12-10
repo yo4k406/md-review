@@ -146,3 +146,52 @@ test('review-store: ファイル全体への指摘（scope: "doc"）はアンカ
   const [, d] = await api(s, '/api/docs');
   assert.deepEqual([d.docs[0].open, d.docs[0].total], [0, 1]);
 });
+
+test('review-store: 指摘ファイルに書けなければ、メモリにも残さずエラーを返す（あとで読み直して消えない）', async () => {
+  const f = fakeFs({ 'a.md': MD });
+  const s = make(f);
+  await api(s, '/api/comments' + q, 'POST', { scope: 'doc', body: '一件目' });
+  const write = f.io.writeComments;
+  let locked = true;
+  f.io.writeComments = async (...a) => { if (locked) throw new Error('アクセスが拒否されました。 (os error 5)'); return write(...a); };
+
+  // 追加：書けない → 503、メモリにも無い
+  const [st, e] = await api(s, '/api/comments' + q, 'POST', { scope: 'doc', body: '二件目' });
+  assert.equal(st, 503);
+  assert.match(e.error, /書き込めませんでした/);
+  let [, state] = await api(s, '/api/state' + q);
+  assert.deepEqual(state.comments.map((c) => c.body), ['一件目']);
+
+  // 編集・削除：書けない → 503、メモリは元のまま
+  assert.equal((await api(s, '/api/comments/c-001' + q, 'PATCH', { body: '直した' }))[0], 503);
+  assert.equal((await api(s, '/api/comments/c-001' + q, 'DELETE'))[0], 503);
+  [, state] = await api(s, '/api/state' + q);
+  assert.deepEqual(state.comments.map((c) => c.body), ['一件目']);
+
+  // 書けるようになれば、そのまま保存できる
+  locked = false;
+  assert.equal((await api(s, '/api/comments' + q, 'POST', { scope: 'doc', body: '二件目' }))[0], 200);
+  assert.deepEqual(f.json('a.md').comments.map((c) => [c.id, c.body]), [['c-001', '一件目'], ['c-002', '二件目']]);
+});
+
+test('review-store: 指摘ファイルが読めない・壊れているときは、手元の指摘を消さず、上書きもしない', async () => {
+  const f = fakeFs({ 'a.md': MD });
+  const s = make(f);
+  await api(s, '/api/comments' + q, 'POST', { scope: 'doc', body: '一件目' });
+  // 外で書きかけ（壊れた JSON）になった
+  f.writeJson('a.md', { comments: [] });
+  const read = f.io.readComments;
+  f.io.readComments = async (rels) => (await read(rels)).map((r) => ({ ...r, text: '{"comments": [' }));
+  let [, state] = await api(s, '/api/state' + q);
+  assert.deepEqual(state.comments.map((c) => c.body), ['一件目']); // 消えない
+  const [st] = await api(s, '/api/comments/c-001' + q, 'PATCH', { body: '直した' });
+  assert.equal(st, 503); // 読めない JSON の上に書かない
+  assert.equal(f.json('a.md').comments.length, 0);
+
+  // 読めるようになれば、ファイルの内容に合わせる
+  f.io.readComments = read;
+  f.writeJson('a.md', { comments: [{ id: 'c-001', scope: 'doc', body: 'Claude が直した', status: 'applied', quote: null, anchor: null }] });
+  await s.refresh(['a.md']); // 監視からの通知と同じ（/api/state の確認は同じミリ秒だと飛ばされる）
+  [, state] = await api(s, '/api/state' + q);
+  assert.deepEqual(state.comments.map((c) => [c.body, c.status]), [['Claude が直した', 'applied']]);
+});

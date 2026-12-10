@@ -324,6 +324,16 @@ mark.q { background: #FFE9B8; border-bottom: 2px solid var(--amber); padding: 1p
   border: 1px solid var(--line); background: #fff; border-radius: 3px; color: var(--gray);
 }
 .cmt .edit-acts .primary { background: var(--navy); color: #fff; border-color: var(--navy); }
+/* 保存に失敗した・指摘が消えた（入力欄は閉じず、文を残す） */
+.save-err {
+  margin-top: 6px; padding: 6px 8px; border-radius: 4px; font-size: 12px; line-height: 1.5;
+  background: #FDECEA; color: #8a2b28; border: 1px solid #F3C2BF; cursor: default;
+}
+.toast {
+  position: fixed; top: 52px; left: 50%; transform: translateX(-50%); z-index: 60;
+  max-width: min(560px, calc(100vw - 32px)); padding: 8px 14px; border-radius: 6px;
+  background: #8a2b28; color: #fff; font-size: 12px; box-shadow: 0 6px 18px rgba(0,0,0,.25);
+}
 .how { font-size: 10px; padding: 1px 5px; border-radius: 3px; background: #EFEDE4; }
 .how.fuzzy, .how.neighbor { background: #FFE9B8; color: #7a5a10; }
 .how.orphan { background: #F7D7D6; color: #8a2b28; }

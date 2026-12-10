@@ -4,6 +4,19 @@
   const DOC = document.body.dataset.doc;
   const q = (p) => p + (p.includes('?') ? '&' : '?') + 'doc=' + encodeURIComponent(DOC);
   const api = (p, opt) => fetch(q(p), { headers: { 'Content-Type': 'application/json' }, ...opt }).then((r) => r.json());
+  /** 指摘を変える操作。失敗（書き込めない・競合・見つからない）を { ok:false, error } で返す。
+   * 失敗を見ずに閉じると、保存できていないのに保存できたように見える */
+  async function change(p, opt) {
+    try {
+      const r = await fetch(q(p), { headers: { 'Content-Type': 'application/json' }, ...opt });
+      const data = await r.json().catch(() => ({}));
+      if (r.ok) return { ok: true, data };
+      return { ok: false, error: r.status === 404 ? 'この指摘はファイルにありません（削除されたか、読み直しで見つかりません）' : data.error || `保存できませんでした（${r.status}）` };
+    } catch (e) {
+      return { ok: false, error: `保存できませんでした — ${e?.message || e}` };
+    }
+  }
+  const SAVE_HINT = '書いた文は残っています。もう一度 Ctrl+Enter で保存してください。';
 
   let comments = [];
   let filter = 'open';
@@ -57,12 +70,25 @@
       if (lightboxOpen()) { reloadPending = true; return; }
       return location.reload();
     }
+    if (!Array.isArray(s.comments)) return; // 答えられなかった。次の確認で取り直す
     version = s.version;
     comments = s.comments;
-    if (editing && !comments.some((c) => c.id === editing)) setEditing(null); // 消された
-    if (!editing) render(); // 編集中に作り直すと入力中の文字とカーソルが飛ぶ
+    if (editing && !editSnap) {
+      // 読み直し直後。指摘がファイルから消えていても、書きかけがあればカードを出して文を残す
+      editSnap = comments.find((c) => c.id === editing)
+        || (readDrafts()[editKey(editing)] ? { id: editing, body: '', quote: null, status: 'open', reply: null, blockIndex: null, match: { how: 'doc' } } : null);
+      if (!editSnap) setEditing(null);
+    }
+    // 編集中は、中身が変わったときだけ作り直す（毎回作り直すと入力中の変換が切れる）。
+    // 変換の途中なら次の確認まで待つ
+    const json = JSON.stringify(comments);
+    if (!editing || (json !== lastJson && !composing)) { render(); lastJson = json; }
     pullDocs();
   }
+  let lastJson = '';
+  let composing = false;
+  let editSnap = null; // 編集を始めたときの指摘（ファイルから消えてもカードを出し続けるため）
+  let editErr = ''; // 編集の保存に失敗したときのメッセージ
 
   function render() {
     const orphans = comments.filter((c) => c.match.how === 'orphan');
@@ -93,6 +119,14 @@
     const shown = live
       .filter((c) => filter === 'all' || c.status === filter)
       .sort((a, b) => (b.scope === 'doc') - (a.scope === 'doc'));
+    // 編集中のカードは、状態が変わって絞り込みから外れても、ファイルから消えても出し続ける（書いた文を失わせない）
+    if (editing && !comments.some((c) => c.id === editing && (shown.includes(c) || c.match.how === 'orphan'))) {
+      const cur = comments.find((c) => c.id === editing);
+      if (cur || editSnap) shown.unshift(cur || { ...editSnap, gone: true });
+    }
+    // 編集中のカードの入力欄の状態（フォーカス・選択範囲・スクロール）を作り直しの前後で保つ
+    const ta0 = $('.cmt.editing textarea');
+    const keep = ta0 && { focus: document.activeElement === ta0, s: ta0.selectionStart, e: ta0.selectionEnd, top: ta0.scrollTop };
     $('#list').innerHTML = shown.length ? shown.map(card).join('') : '<p class="empty">この分類の指摘はありません</p>';
     $('#orphans').hidden = !orphans.length;
     $('#orphan-list').innerHTML = orphans.map(card).join('');
@@ -105,7 +139,10 @@
     bindCards();
     markDrafts();
     const ta = editing && $('.cmt.editing textarea');
-    if (ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
+    if (ta && keep) {
+      ta.scrollTop = keep.top;
+      if (keep.focus) { ta.focus(); ta.setSelectionRange(keep.s, keep.e); }
+    } else if (ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); } // 編集を始めたとき
   }
 
   function card(c) {
@@ -127,7 +164,11 @@
 
   function editBox(c) {
     const text = readDrafts()[editKey(c.id)] ?? c.body;
+    const note = c.gone
+      ? 'この指摘はファイルから消えています（ほかの操作で削除されたか、ファイルを読み直したときに見つかりませんでした）。残したい文はコピーしてください。'
+      : editErr;
     return `<textarea class="edit-body" rows="4">${esc(text)}</textarea>
+      ${note ? `<div class="save-err">${esc(note)}</div>` : ''}
       <div class="edit-acts">
         <button data-e="cancel">キャンセル</button>
         <button data-e="save" class="primary">保存（Ctrl+Enter）</button>
@@ -137,15 +178,28 @@
   function setEditing(id) {
     if (editing && editing !== id) writeDraft(editKey(editing), ''); // 前の編集は捨てる
     editing = id;
+    editSnap = id ? comments.find((c) => c.id === id) || null : null;
+    editErr = '';
     if (id) sessionStorage.setItem(EDITING, [DOC, id].join('\u0000'));
     else sessionStorage.removeItem(EDITING);
   }
 
+  let savingEdit = false;
   async function saveEdit(id, text) {
+    if (savingEdit) return; // キーの押しっぱなしで二重に送らない
     const body = text.trim();
     const c = comments.find((x) => x.id === id);
     if (body && c && body !== c.body) {
-      await api(`/api/comments/${id}`, { method: 'PATCH', body: JSON.stringify({ body }) });
+      savingEdit = true;
+      const r = await change(`/api/comments/${id}`, { method: 'PATCH', body: JSON.stringify({ body }) });
+      savingEdit = false;
+      if (!r.ok) {
+        // 閉じない。文面は下書きに残っている
+        editErr = `${r.error} ${SAVE_HINT}`;
+        return render();
+      }
+    } else if (body && !c) {
+      return render(); // ファイルから消えている。カードの注意書きのまま、文を残す
     }
     setEditing(null); // 空・変更なしは何もせず閉じる（消すのは「削除」で）
     pull();
@@ -338,6 +392,7 @@
     qEl.hidden = !quote;
     qEl.textContent = quote || '';
     $('#composer-body').value = readDrafts()[draftId] || ''; // 書きかけがあれば戻す
+    $('#composer-err').hidden = true;
     composer.hidden = false;
     composer.style.top = Math.min(rect.bottom + 8, innerHeight - 180) + 'px';
     composer.style.left = Math.max(12, Math.min(rect.left, innerWidth - 332)) + 'px';
@@ -349,15 +404,26 @@
     writeDraft(draftId, $('#composer-body').value.trim()); // 閉じても文面は捨てない
     draftId = null;
     composer.hidden = true;
+    $('#composer-err').hidden = true;
     $$('.blk.sel').forEach((el) => el.classList.remove('sel'));
     pending = null;
     markDrafts();
   }
 
+  let saving = false;
   async function save() {
     const body = $('#composer-body').value.trim();
     if (!body || !pending) return closeComposer();
-    await api('/api/comments', { method: 'POST', body: JSON.stringify({ ...pending, body }) });
+    if (saving) return; // キーの押しっぱなしで二重に送らない
+    saving = true;
+    const r = await change('/api/comments', { method: 'POST', body: JSON.stringify({ ...pending, body }) });
+    saving = false;
+    if (!r.ok) {
+      // 閉じない。文面は下書きに残っている
+      $('#composer-err').textContent = `${r.error} ${SAVE_HINT}`;
+      $('#composer-err').hidden = false;
+      return;
+    }
     writeDraft(draftId, ''); // 保存できたら下書きは要らない
     draftId = null;
     closeComposer();
@@ -427,7 +493,7 @@
   $('#composer-body').addEventListener('input', () => writeDraft(draftId, $('#composer-body').value.trim()));
   $('#composer-body').addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) save();
-    if (e.key === 'Escape') closeComposer();
+    if (e.key === 'Escape' && !e.isComposing) closeComposer();
   });
 
   $$('.tabs button').forEach((b) =>
@@ -450,9 +516,12 @@
         const id = el.dataset.id;
         ta.addEventListener('click', (e) => e.stopPropagation());
         ta.addEventListener('input', () => writeDraft(editKey(id), ta.value));
+        ta.addEventListener('compositionstart', () => { composing = true; });
+        ta.addEventListener('compositionend', () => { composing = false; });
         ta.addEventListener('keydown', (e) => {
           if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); saveEdit(id, ta.value); }
-          if (e.key === 'Escape') { setEditing(null); render(); }
+          // 変換中の Esc は変換の取り消し。編集までやめない
+          if (e.key === 'Escape' && !e.isComposing) { setEditing(null); render(); }
         });
         $$('.edit-acts button', el).forEach((b) =>
           b.addEventListener('click', (e) => {
@@ -467,12 +536,23 @@
           e.stopPropagation();
           const id = el.dataset.id;
           if (b.dataset.a === 'edit') { setEditing(id); return render(); }
-          if (b.dataset.a === 'delete') await api(`/api/comments/${id}`, { method: 'DELETE' });
-          else await api(`/api/comments/${id}`, { method: 'PATCH', body: JSON.stringify({ status: b.dataset.a }) });
+          const r = b.dataset.a === 'delete'
+            ? await change(`/api/comments/${id}`, { method: 'DELETE' })
+            : await change(`/api/comments/${id}`, { method: 'PATCH', body: JSON.stringify({ status: b.dataset.a }) });
+          if (!r.ok) toast(`${r.error} もう一度押してください。`);
           pull();
         })
       );
     });
+  }
+
+  /** 画面の上に数秒出すお知らせ（一覧は定期的に作り直すので、カードの中に出すと消える） */
+  function toast(msg) {
+    const t = document.createElement('div');
+    t.className = 'toast';
+    t.textContent = msg;
+    document.body.appendChild(t);
+    setTimeout(() => t.remove(), 7000);
   }
 
   function flash(el) {
