@@ -7,7 +7,8 @@
     "publish-skill": "node scripts/publish-skill.mjs",
     "build:front": "node scripts/build-front.mjs",
     "dev": "node scripts/build-front.mjs && cd app && tauri dev",
-    "tauri": "cd app && tauri"
+    "tauri": "cd app && tauri",
+    "dist": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dist.ps1"
   },
   "devDependencies": {
     "@tauri-apps/cli": "2.13.0",
