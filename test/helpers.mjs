@@ -1,15 +1,23 @@
-// テスト共通: 旧版（スキルの退避コピー）と新版の場所、検証に使うフォルダ。
+// テスト共通: 旧版（スキルの退避コピー）と新版（このリポジトリから発行したもの）の場所、検証に使うフォルダ。
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 /** 旧版: 共通化する前のスキル（退避コピー）。MDR_OLD_SKILL で差し替え可 */
 export const OLD_SKILL = process.env.MDR_OLD_SKILL || path.join(os.homedir(), '.claude', 'md-review.bak-20261209');
-/** 新版: core/ を使うように直したスキル。MDR_NEW_SKILL で差し替え可 */
-export const NEW_SKILL = process.env.MDR_NEW_SKILL || path.join(os.homedir(), '.claude', 'skills', 'md-review');
+/** 新版: このリポジトリのスキル。テストのたびに .skill-stage/ へ発行して、それを相手にする
+ *  （リポジトリの中に置くので、marked などはリポジトリの node_modules から読まれる）。MDR_NEW_SKILL で差し替え可 */
+export const NEW_SKILL = process.env.MDR_NEW_SKILL || stageSkill();
+
+function stageSkill() {
+  const stage = path.join(here, '..', '.skill-stage');
+  execFileSync(process.execPath, [path.join(here, '..', 'scripts', 'publish-skill.mjs'), '--dest', stage, '--no-exe', '--no-install'], { stdio: 'ignore' });
+  return stage;
+}
 
 export const FIXTURES = path.join(here, 'fixtures');
 
