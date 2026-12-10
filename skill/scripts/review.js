@@ -1,8 +1,9 @@
 'use strict';
 /**
  * md-review — マークダウンをブラウザでレビューするためのローカルサーバ。
- *   node review.js <ファイル or フォルダ> [ポート] [--browser]
- *   デスクトップ版アプリ（../bin/md-review.exe か MD_REVIEW_APP）があればアプリで開く。--browser でブラウザに固定。
+ *   node review.js <ファイル or フォルダ> [ポート]
+ *   ブラウザ版の専用。デスクトップ版アプリで開くときは Node を使わず、../bin/md-review.exe --wait <対象> を直接呼ぶ。
+ *   （以前の --browser は付けても無視する）
  * マークダウンは読むだけ。指摘は <md と同じ場所>/.review/<名前>.comments.json に貯まる。
  */
 const http = require('node:http');
@@ -37,24 +38,11 @@ function revealInExplorer(abs) {
 }
 
 /* ---------- 引数 ---------- */
-const FORCE_BROWSER = process.argv.includes('--browser');
-const POS = process.argv.slice(2).filter((a) => a !== '--browser');
+const POS = process.argv.slice(2).filter((a) => a !== '--browser'); // --browser は以前の呼び方。今は付けなくてもブラウザで開く
 
 const lockFileOf = (dir) =>
   path.join(os.tmpdir(), `md-review-${crypto.createHash('sha1').update(dir.toLowerCase()).digest('hex').slice(0, 10)}.lock`);
 
-/** ロックを持つプロセスが生きていれば、その中身を返す */
-function liveLock(file) {
-  try {
-    const l = JSON.parse(fs.readFileSync(file, 'utf8'));
-    try { process.kill(l.pid, 0); return l; } catch (e) { return e.code === 'EPERM' ? l : null; } // EPERM は権限がないだけ＝生存
-  } catch { return null; }
-}
-
-/* ---------- デスクトップ版アプリで開く ----------
- * アプリ（md-review.exe）があれば、サーバは立てずにアプリへ渡して終わる。
- * アプリが起動中なら、そのウィンドウの新しいタブで開く（同じ対象が開いていればそのタブに切り替わる）。
- * アプリが見つからない／Windows 以外／--browser 指定のときは、これまでどおりブラウザ用のサーバを立てる。 */
 /* Word・Excel・draw.io などのファイルを直接渡されたら、レビュー画面には出せないので既定のアプリで開いて終わる */
 {
   const t = path.resolve(POS[0] || '.');
@@ -69,47 +57,6 @@ function liveLock(file) {
       process.exit(1);
     }
   }
-}
-
-const APP_EXE = process.env.MD_REVIEW_APP || path.resolve(__dirname, '..', 'bin', 'md-review.exe');
-if (process.platform === 'win32' && !FORCE_BROWSER && fs.existsSync(APP_EXE)) {
-  const { spawn } = require('node:child_process');
-  const target = path.resolve(POS[0] || '.');
-  if (!fs.existsSync(target)) {
-    console.error(`見つかりません: ${target}`);
-    process.exit(1);
-  }
-  const root = fs.statSync(target).isDirectory() ? target : path.dirname(target);
-  const lockFile = lockFileOf(root);
-  const before = liveLock(lockFile);
-  if (before && before.port !== 0) {
-    console.error(`\n  このフォルダはブラウザ版のレビュー画面で開かれています。`);
-    console.error(`    URL: http://localhost:${before.port}   PID: ${before.pid}`);
-    console.error(`  二重に開くと指摘ファイルを奪い合って消えるので、そちらを使うか、止めてから開き直してください。`);
-    console.error(`  止めるなら:  Stop-Process -Id ${before.pid} -Force\n`);
-    process.exit(1);
-  }
-  spawn(APP_EXE, [target], { detached: true, stdio: 'ignore', windowsHide: false }).unref();
-
-  // アプリがこのフォルダのロックを取るのを待って、開けたかを確かめる（最大 5 秒）
-  const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-  let opened = null;
-  for (let i = 0; i < 25 && !opened; i++) {
-    sleep(200);
-    const l = liveLock(lockFile);
-    if (l && l.port === 0) opened = l;
-  }
-  if (opened) {
-    console.log(`\n  デスクトップ版アプリで開きました。`);
-    console.log(`  対象:     ${target}`);
-    console.log(`  アプリ:   ${APP_EXE}（PID ${opened.pid}）\n`);
-    process.exit(0);
-  }
-  console.error(`\n  アプリに渡しましたが、開けたかを確認できませんでした。`);
-  console.error(`  対象:     ${target}`);
-  console.error(`  アプリの画面に赤いメッセージが出ていないか確認してください。`);
-  console.error(`  ブラウザで開くなら --browser を付けて実行し直してください。\n`);
-  process.exit(2);
 }
 
 /* ---------- marked・mermaid ----------

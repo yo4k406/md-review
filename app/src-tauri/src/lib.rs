@@ -2,6 +2,7 @@
 //! 受け持つのはファイルまわりだけ（走査・読み書き・監視・ロック・画像配信・外部で開く）。
 //! ブロック分割・指摘の紐づけ・描画は画面側の JS（core/）が行う。スキルと実装を1本にするため。
 
+mod cli;
 mod data;
 mod files;
 mod icon;
@@ -92,8 +93,11 @@ struct FsChanged {
 }
 
 /// path.resolve と同じく絶対パスにして、末尾の区切りを落とす（ロックの名前をスキルと揃えるため）
-fn normalize_root(p: &Path) -> Result<PathBuf, String> {
+pub(crate) fn normalize_root(p: &Path) -> Result<PathBuf, String> {
     let abs = std::path::absolute(p).map_err(|e| format!("パスを解釈できません: {e}"))?;
+    // Git Bash などから C:/a/b の形で渡されても C:\a\b にそろえる（ロックの名前がスキルのブラウザ版と食い違わないように）
+    #[cfg(windows)]
+    let abs = PathBuf::from(abs.to_string_lossy().replace('/', "\\"));
     let s = abs.to_string_lossy();
     let trimmed = s.trim_end_matches(['\\', '/']);
     // "C:\" のようなドライブ直下は区切りを残す
@@ -524,6 +528,12 @@ fn fatal(text: &str, webview2: bool) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // コマンドから開く（md-review.exe --wait <対象>）。ウィンドウは出さず、結果を終了コードで返す
+    let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == cli::FLAG) {
+        std::process::exit(cli::run(&args));
+    }
+
     // WebView2 ランタイムがなければ、ここで日本語の案内を出して終わる
     // （調べずに進むと、Tauri が英語のメッセージを出したうえで起動に失敗する）
     #[cfg(windows)]
@@ -540,7 +550,6 @@ pub fn run() {
     let state = AppState::default();
     let data_dir = data::locate();
     let webview_dir = data_dir.path.join("webview");
-    let args: Vec<String> = std::env::args().collect();
     let cwd = std::env::current_dir().unwrap_or_default();
     *state.initial.lock().unwrap() = targets_from_args(&args, &cwd);
 

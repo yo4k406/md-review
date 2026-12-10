@@ -82,7 +82,10 @@ npm run publish-skill
 npm run dist
 ```
 
-画面の組み立て → release ビルド → `release/md-review-<版>/`（`md-review.exe` と `README.txt`）→ `release/md-review-<版>.zip` の順に作る。
+画面の組み立て → release ビルド → `release/md-review-app-<版>/`（`md-review.exe` と `README.txt`）→ `release/md-review-app-<版>.zip` の順に作る。
 版は `app/src-tauri/tauri.conf.json` の `version` を使う。上げるときは `app/src-tauri/Cargo.toml` の `version` も揃える。
+
+あわせて、配る用のスキルフォルダ `release/md-review-skill-<版>/md-review/`（`SKILL.md`・`scripts/`・`templates/`・`bin/md-review.exe`）と、それを固めた `release/md-review-skill-<版>.zip` を作る。
+受け取った人は `~/.claude/skills/` に `md-review` フォルダごと置けば使える（Windows でアプリを使うだけなら Node も要らない）。自分の設定（`bin/md-review-data/`）は入らない。
 
 exe には署名をしていないので、初回の起動で SmartScreen の警告が出る（利用者向けの README.txt で案内している）。

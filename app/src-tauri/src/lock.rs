@@ -56,6 +56,13 @@ pub fn claim(root: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+/// そのフォルダのロックを、持ち主が生きていれば返す
+pub fn live(root: &str) -> Option<LockInfo> {
+    let text = std::fs::read_to_string(lock_path(root)).ok()?;
+    let l = serde_json::from_str::<LockInfo>(&text).ok()?;
+    is_alive(l.pid).then_some(l)
+}
+
 /// 自分が持っているロックなら消す
 pub fn release(path: &PathBuf) {
     if let Ok(text) = std::fs::read_to_string(path) {
