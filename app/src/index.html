@@ -29,6 +29,15 @@
     <p class="note">MD やフォルダを指定して起動したとき（ダブルクリック・ドロップ）は、戻さずにそれだけを開きます。</p>
     <h3>最近使ったもの</h3>
     <div class="row"><span id="set-recent-count"></span><button type="button" id="set-recent-clear">消去</button></div>
+    <h3>AIの下見</h3>
+    <label class="row">モデル
+      <select id="set-ai-model">
+        <option value="sonnet">Sonnet（速い・既定）</option>
+        <option value="opus">Opus（じっくり）</option>
+        <option value="user">Claude Code の設定に従う</option>
+      </select>
+    </label>
+    <p class="note">アプリから起動する Claude のモデルです。ふだん使っている Claude Code の設定は変えません。</p>
     <h3>データの置き場所</h3>
     <p class="path" id="set-data-dir"></p>
     <p class="note" id="set-data-note"></p>

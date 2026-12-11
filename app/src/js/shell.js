@@ -302,6 +302,7 @@ async function renderRecent() {
 function openSettings() {
   const s = settings.get();
   $('#set-restore').checked = s.restore;
+  $('#set-ai-model').value = settings.AI_MODELS.includes(s.aiModel) ? s.aiModel : 'sonnet';
   $('#set-recent-count').textContent = `${s.recent.length} 件`;
   $('#set-recent-clear').disabled = !s.recent.length;
   $('#set-data-dir').textContent = settings.info.dataDir;
@@ -312,6 +313,7 @@ function openSettings() {
 }
 $('#open-settings').onclick = openSettings;
 $('#set-restore').onchange = (e) => settings.setRestore(e.target.checked);
+$('#set-ai-model').onchange = (e) => settings.setAiModel(e.target.value);
 $('#set-recent-clear').onclick = () => {
   settings.clearRecent();
   $('#set-recent-count').textContent = '0 件';

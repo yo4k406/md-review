@@ -40,7 +40,8 @@ pub fn find() -> Option<PathBuf> {
 }
 
 /// 起動の引数（依頼文は含めない。標準入力で渡す）
-pub fn args(deny: &[String]) -> Vec<String> {
+/// model: sonnet・opus など。None なら Claude Code の設定（ユーザー設定のモデルと思考の量）に従う
+pub fn args(deny: &[String], model: Option<&str>) -> Vec<String> {
     let mut a: Vec<String> = [
         "-p",
         "--output-format",
@@ -62,6 +63,10 @@ pub fn args(deny: &[String]) -> Vec<String> {
     .iter()
     .map(|s| s.to_string())
     .collect();
+    // 指定しないとユーザー設定のモデル・思考の量を引き継ぎ、古いモデルや high では1回の下見に数分かかる（§14.1）
+    if let Some(m) = model.filter(|m| matches!(*m, "sonnet" | "opus")) {
+        a.extend(["--model".into(), m.into(), "--effort".into(), "medium".into()]);
+    }
     if !deny.is_empty() {
         a.push("--disallowedTools".into());
         a.extend(deny.iter().cloned());
@@ -98,10 +103,10 @@ fn tail(s: &str, n: usize) -> String {
 
 impl Runs {
     /// root で Claude Code を起動し、終わるまで待つ（呼ぶ側は別のスレッドで呼ぶ）
-    pub fn run(&self, tab: &str, root: &Path, prompt: &str, deny: &[String]) -> Result<RunResult, String> {
+    pub fn run(&self, tab: &str, root: &Path, prompt: &str, deny: &[String], model: Option<&str>) -> Result<RunResult, String> {
         let exe = find().ok_or("Claude Code が見つかりません")?;
         let mut c = Command::new(&exe);
-        c.args(args(deny))
+        c.args(args(deny, model))
             .current_dir(root)
             .env_remove("CLAUDECODE") // Claude Code の中から起動されたアプリでも、入れ子とみなされないように
             .env_remove("CLAUDE_CODE_ENTRYPOINT")
@@ -188,7 +193,7 @@ mod tests {
 
     #[test]
     fn args_limit_tools_and_writes() {
-        let a = args(&["Edit(**/*.md)".into(), "Edit(**/*.comments.json)".into()]);
+        let a = args(&["Edit(**/*.md)".into(), "Edit(**/*.comments.json)".into()], None);
         let at = |s: &str| a.iter().position(|x| x == s).unwrap();
         assert_eq!(a[at("--permission-mode") + 1], "dontAsk");
         assert!(!a[at("--tools") + 1].contains("Bash"));
@@ -196,7 +201,17 @@ mod tests {
         assert!(at("--allowedTools") < at("Edit(**/.review/*.ai.json)"));
         assert!(at("--disallowedTools") < at("Edit(**/*.md)"));
         assert!(!a.iter().any(|x| x.contains("Write(")), "Write(...) の許可は効かないので使わない");
-        assert!(!args(&[]).contains(&"--disallowedTools".to_string()));
+        assert!(!args(&[], None).contains(&"--disallowedTools".to_string()));
+        assert!(!a.contains(&"--model".to_string()), "指定しなければ Claude Code の設定に従う");
+    }
+
+    #[test]
+    fn args_model_and_effort() {
+        let a = args(&[], Some("sonnet"));
+        let at = |s: &str| a.iter().position(|x| x == s).unwrap();
+        assert_eq!(a[at("--model") + 1], "sonnet");
+        assert_eq!(a[at("--effort") + 1], "medium");
+        assert!(!args(&[], Some("bogus")).contains(&"--model".to_string()), "知らない名前は渡さない");
     }
 
     #[test]

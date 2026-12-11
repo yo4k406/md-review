@@ -5,6 +5,7 @@
 import { ReviewStore } from '../core/review-store.js';
 import { encodePath } from '../core/render.js';
 import { marked } from '../vendor/marked.esm.js';
+import * as settings from './settings.js';
 
 marked.setOptions({ mangle: false, headerIds: false });
 
@@ -44,7 +45,7 @@ export class TabStore extends ReviewStore {
         readViewpoints: () => invoke('read_viewpoints', { tab }),
         defaultViewpoints,
         findClaude,
-        runClaude: (prompt, deny) => invoke('run_claude', { tab, prompt, deny }),
+        runClaude: (prompt, deny) => invoke('run_claude', { tab, prompt, deny, model: settings.aiModel() }),
         cancelClaude: () => invoke('cancel_claude', { tab }),
       },
     });

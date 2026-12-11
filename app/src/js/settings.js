@@ -8,11 +8,12 @@
  *   session  前回のタブ { tabs: [{ path, doc }], active }（active は tabs の添字。-1 = スタート画面）
  *   ui       画面の設定（レビュー画面が localStorage に置いていたもの。全タブ共通）
  *   roots    フォルダごとの画面の設定（ツリーの開閉）{ <root の小文字>: { key: value } }
+ *   aiModel  アプリから起動する Claude のモデル（§14.1）。sonnet（既定）・opus・user（Claude Code の設定に従う）
  */
 const { invoke } = window.__TAURI__.core;
 
 const RECENT_MAX = 10;
-const DEFAULTS = () => ({ version: 1, restore: true, recent: [], session: null, ui: {}, roots: {} });
+const DEFAULTS = () => ({ version: 1, restore: true, recent: [], session: null, ui: {}, roots: {}, aiModel: 'sonnet' });
 
 let data = DEFAULTS();
 export const info = { dataDir: '', fallback: false };
@@ -51,6 +52,17 @@ export const get = () => data;
 export function setRestore(on) {
   data.restore = !!on;
   save();
+}
+
+export const AI_MODELS = ['sonnet', 'opus', 'user'];
+export function setAiModel(m) {
+  data.aiModel = AI_MODELS.includes(m) ? m : 'sonnet';
+  save();
+}
+/** 起動に渡すモデル。user（Claude Code の設定に従う）なら null */
+export function aiModel() {
+  const m = AI_MODELS.includes(data.aiModel) ? data.aiModel : 'sonnet';
+  return m === 'user' ? null : m;
 }
 
 /* ---------- 最近使ったもの ---------- */

@@ -156,6 +156,7 @@ button.primary:hover { background: var(--navy-2); }
 #settings .row { display: flex; align-items: center; gap: 10px; font-size: 14px; }
 #settings .note { margin: 4px 0 0; font-size: 12px; color: var(--sub); }
 #settings .note:empty { display: none; }
+#settings select { font: inherit; padding: 2px 4px; }
 #settings .path { margin: 0; font: 12px Consolas, monospace; word-break: break-all; background: var(--paper); padding: 6px 8px; border-radius: 6px; }
 #settings .actions { margin-top: 20px; text-align: right; }
 
