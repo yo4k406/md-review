@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { marked } from 'marked';
-import { KINDS, kindOf, isReviewable, isOpenable, commentsName, sourceOfComments } from '../core/kinds.js';
+import { KINDS, kindOf, isReviewable, isOpenable, commentsName, sourceOfComments, aiName, sourceOfAi } from '../core/kinds.js';
 import { splitTextBlocks, relink } from '../core/blocks.js';
 import { ReviewStore } from '../core/review-store.js';
 
@@ -36,6 +36,16 @@ test('kinds: 指摘ファイルの名前。MD は拡張子を外し、それ以�
   assert.equal(sourceOfComments('図.png.comments.json'), '図.png');
   assert.equal(sourceOfComments('v1.2.comments.json'), 'v1.2.md'); // 拡張子に見えても表に無ければ MD
   assert.equal(sourceOfComments('表.xlsx.comments.json'), '表.xlsx');
+});
+
+test('kinds: AIのファイルの名前。指摘ファイルと同じ付け方で、名前から元のファイルに戻せる', () => {
+  assert.equal(aiName('a.md'), 'a.ai.json');
+  assert.equal(aiName('a.txt'), 'a.txt.ai.json');
+  assert.equal(aiName('表.xlsx'), '表.xlsx.ai.json');
+  assert.equal(sourceOfAi('a.ai.json'), 'a.md');
+  assert.equal(sourceOfAi('a.txt.ai.json'), 'a.txt');
+  assert.equal(sourceOfAi('v1.2.ai.json'), 'v1.2.md');
+  assert.equal(sourceOfAi('表.xlsx.ai.json'), '表.xlsx');
 });
 
 test('kinds: アプリ（Rust）の表と同じ', () => {
@@ -165,9 +175,9 @@ test('store: 「すべて表示」では表に無いファイルと空のフォ�
   };
   const s = new ReviewStore({ root: 'R', io, marked, mediaUrl: (r) => '/media/' + r });
 
-  // オフ（今まで通り）の応答には dirs などを足さない（旧版との比較テストのため）
+  // オフ（今まで通り）の応答には dirs などを足さない（旧版との比較テストのため）。folder はフォルダ全体の件数（仕様書 §13）
   const [, off] = await api(s, '/api/docs');
-  assert.deepEqual(Object.keys(off), ['root', 'docs']);
+  assert.deepEqual(Object.keys(off), ['root', 'docs', 'folder']);
   assert.deepEqual(off.docs.map((d) => d.rel), ['a.md']);
 
   const [, on] = await api(s, '/api/docs?all=1');

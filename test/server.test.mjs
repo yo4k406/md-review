@@ -57,11 +57,11 @@ async function snapshot(skill, dir, port) {
       const r = await fetch(base + p);
       return unroot(`${r.status}\n${await r.text()}`, dir);
     };
-    // 旧版は MD しか一覧に出さない。比べるのは MD だけにする（新版で足した kind も落とす）
+    // 旧版は MD しか一覧に出さない。比べるのは MD だけにする（新版で足した kind と ai（AIの提案の件数）も落とす）
     const raw = await get('/api/docs');
     const [status, ...rest] = raw.split('\n');
     const index = JSON.parse(rest.join('\n'));
-    const docs = index.docs.filter((d) => !d.kind || d.kind === 'md').map(({ kind, ...d }) => d);
+    const docs = index.docs.filter((d) => !d.kind || d.kind === 'md').map(({ kind, ai, ...d }) => d);
     const snap = { '/api/docs': `${status}\n${JSON.stringify({ ...index, docs })}` };
     for (const d of docs) {
       const q = `?doc=${encodeURIComponent(d.rel)}`;
@@ -96,7 +96,11 @@ for (const [i, dir] of targetDirs().entries()) {
     assert.deepEqual(Object.keys(b), Object.keys(a));
     // 書き戻しの時刻（updated）だけは実行ごとに違うので落とす
     const strip = (s) => s.replace(/"updated":"[^"]*"/g, '"updated":"*"');
-    for (const k of Object.keys(a)) assert.equal(strip(b[k]), strip(a[k]), `応答が違います: ${k}`);
+    // 新版で足したもの（AIの下見。仕様書 §14）は旧版に無いので落としてから比べる：本文の「AI」の印と、/api/state の ai
+    const dropAi = (s) =>
+      s.replace(/\n  <span class="blk-ai"[^>]*>AI<\/span>/g, '').replace(/,"ai":\{"summary":null,"summaryable":(true|false),"proposals":\[\]\},"run":null\}$/, '}')
+        .replace(/,"folder":\{"open":0,"total":0,"ai":0\}\}$/, '}'); // フォルダ全体の件数（仕様書 §13）
+    for (const k of Object.keys(a)) assert.equal(strip(dropAi(b[k])), strip(a[k]), `応答が違います: ${k}`);
     console.log(`  ${Object.keys(a).length} responses identical`);
   });
 }

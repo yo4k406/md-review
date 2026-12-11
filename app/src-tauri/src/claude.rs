@@ -1,0 +1,209 @@
+//! アプリから Claude Code を起動する（仕様書 §14.1 の A）。
+//! 依頼文は標準入力で渡す（コマンドラインの長さの制限を避ける）。
+//! 書き込みは .review/ の *.ai.json だけを許し、本文と指摘のファイルは禁止する。
+//! 禁止はユーザー設定の「常に許可」より優先される。使える道具そのものも絞り、Bash などは出さない。
+
+use std::collections::{HashMap, HashSet};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::Mutex;
+
+/// 動いている Claude Code（タブごとに1つ）
+#[derive(Default)]
+pub struct Runs {
+    pids: Mutex<HashMap<String, u32>>,
+    cancelled: Mutex<HashSet<String>>,
+}
+
+#[derive(serde::Serialize)]
+pub struct RunResult {
+    ok: bool,
+    cancelled: bool,
+    code: Option<i32>,
+    err: String,
+    out: String, // 出力の最後（何も書かれなかったときに、Claude が何と言ったかを見せる）
+}
+
+/// Claude Code の場所。PATH、~/.local/bin（ネイティブ版の既定）、%APPDATA%\npm（npm 版）の順に探す。
+/// エクスプローラーから起動したアプリは PATH が古いことがあるので、決まった場所も見る
+pub fn find() -> Option<PathBuf> {
+    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    if let Some(h) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
+        dirs.push(PathBuf::from(h).join(".local").join("bin"));
+    }
+    if let Some(a) = std::env::var_os("APPDATA") {
+        dirs.push(PathBuf::from(a).join("npm"));
+    }
+    let names: &[&str] = if cfg!(windows) { &["claude.exe", "claude.cmd"] } else { &["claude"] };
+    dirs.iter().flat_map(|d| names.iter().map(move |n| d.join(n))).find(|p| p.is_file())
+}
+
+/// 起動の引数（依頼文は含めない。標準入力で渡す）
+pub fn args(deny: &[String]) -> Vec<String> {
+    let mut a: Vec<String> = [
+        "-p",
+        "--output-format",
+        "text",
+        "--permission-mode",
+        "dontAsk", // 許可していない操作は聞かずに断る（画面がないため）
+        "--tools",
+        "Read,Glob,Grep,Edit,Write,Skill,Agent", // Bash・PowerShell・Web などは出さない
+        "--strict-mcp-config",                    // ユーザーが入れた MCP（ファイルを書けるものもある）を読まない
+        "--no-session-persistence",
+        "--allowedTools",
+        "Read",
+        "Glob",
+        "Grep",
+        "Skill",
+        "Agent",
+        "Edit(**/.review/*.ai.json)", // Edit の許可は Write（新しく作る）にも効く
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    if !deny.is_empty() {
+        a.push("--disallowedTools".into());
+        a.extend(deny.iter().cloned());
+    }
+    a
+}
+
+#[cfg(windows)]
+fn no_window(c: &mut Command) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    c.creation_flags(CREATE_NO_WINDOW);
+}
+#[cfg(not(windows))]
+fn no_window(_: &mut Command) {}
+
+/// エラー出力から、毎回出る案内（サインインの期限など）を除く
+fn error_text(stderr: &str, stdout: &str) -> String {
+    let lines: Vec<&str> = stderr
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.contains("sign-in") && !l.starts_with("Warning:") && !l.contains("is not matched by file permission checks"))
+        .collect();
+    let s = if lines.is_empty() { stdout.trim().to_string() } else { lines.join("\n") };
+    s.chars().take(500).collect()
+}
+
+/// 文の最後の n 文字
+fn tail(s: &str, n: usize) -> String {
+    let s = s.trim();
+    let count = s.chars().count();
+    s.chars().skip(count.saturating_sub(n)).collect()
+}
+
+impl Runs {
+    /// root で Claude Code を起動し、終わるまで待つ（呼ぶ側は別のスレッドで呼ぶ）
+    pub fn run(&self, tab: &str, root: &Path, prompt: &str, deny: &[String]) -> Result<RunResult, String> {
+        let exe = find().ok_or("Claude Code が見つかりません")?;
+        let mut c = Command::new(&exe);
+        c.args(args(deny))
+            .current_dir(root)
+            .env_remove("CLAUDECODE") // Claude Code の中から起動されたアプリでも、入れ子とみなされないように
+            .env_remove("CLAUDE_CODE_ENTRYPOINT")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        no_window(&mut c);
+        {
+            let mut pids = self.pids.lock().unwrap();
+            if pids.contains_key(tab) {
+                return Err("このタブでは Claude Code がすでに動いています".into());
+            }
+            let mut child = c.spawn().map_err(|e| format!("Claude Code を起動できません: {e}"))?;
+            pids.insert(tab.to_string(), child.id());
+            self.cancelled.lock().unwrap().remove(tab);
+            drop(pids);
+            let r = Self::wait(&mut child, prompt);
+            self.pids.lock().unwrap().remove(tab);
+            let cancelled = self.cancelled.lock().unwrap().remove(tab);
+            let (code, out, err) = r?;
+            let ok = code == Some(0) && !cancelled;
+            Ok(RunResult { ok, cancelled, code, err: if ok || cancelled { String::new() } else { error_text(&err, &out) }, out: tail(&out, 500) })
+        }
+    }
+
+    fn wait(child: &mut std::process::Child, prompt: &str) -> Result<(Option<i32>, String, String), String> {
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(prompt.as_bytes()); // 閉じると入力の終わりになる
+        }
+        // 出力は別のスレッドで読み切る（パイプが詰まって止まらないように）
+        let mut so = child.stdout.take();
+        let mut se = child.stderr.take();
+        let t1 = std::thread::spawn(move || {
+            let mut b = Vec::new();
+            if let Some(s) = so.as_mut() {
+                let _ = s.read_to_end(&mut b);
+            }
+            String::from_utf8_lossy(&b).into_owned()
+        });
+        let t2 = std::thread::spawn(move || {
+            let mut b = Vec::new();
+            if let Some(s) = se.as_mut() {
+                let _ = s.read_to_end(&mut b);
+            }
+            String::from_utf8_lossy(&b).into_owned()
+        });
+        let status = child.wait().map_err(|e| format!("Claude Code の終わりを待てません: {e}"))?;
+        Ok((status.code(), t1.join().unwrap_or_default(), t2.join().unwrap_or_default()))
+    }
+
+    /// 止める（子プロセスもまとめて）。動いていなければ何もしない
+    pub fn cancel(&self, tab: &str) -> bool {
+        let pid = self.pids.lock().unwrap().get(tab).copied();
+        let Some(pid) = pid else { return false };
+        self.cancelled.lock().unwrap().insert(tab.to_string());
+        kill_tree(pid);
+        true
+    }
+
+    /// すべて止める（アプリの終了時）
+    pub fn cancel_all(&self) {
+        let tabs: Vec<String> = self.pids.lock().unwrap().keys().cloned().collect();
+        for t in tabs {
+            self.cancel(&t);
+        }
+    }
+}
+
+#[cfg(windows)]
+fn kill_tree(pid: u32) {
+    let mut c = Command::new("taskkill");
+    c.args(["/T", "/F", "/PID", &pid.to_string()]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    no_window(&mut c);
+    let _ = c.status();
+}
+#[cfg(not(windows))]
+fn kill_tree(pid: u32) {
+    let _ = Command::new("kill").args(["-9", &pid.to_string()]).status();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn args_limit_tools_and_writes() {
+        let a = args(&["Edit(**/*.md)".into(), "Edit(**/*.comments.json)".into()]);
+        let at = |s: &str| a.iter().position(|x| x == s).unwrap();
+        assert_eq!(a[at("--permission-mode") + 1], "dontAsk");
+        assert!(!a[at("--tools") + 1].contains("Bash"));
+        assert!(a.contains(&"--strict-mcp-config".to_string()));
+        assert!(at("--allowedTools") < at("Edit(**/.review/*.ai.json)"));
+        assert!(at("--disallowedTools") < at("Edit(**/*.md)"));
+        assert!(!a.iter().any(|x| x.contains("Write(")), "Write(...) の許可は効かないので使わない");
+        assert!(!args(&[]).contains(&"--disallowedTools".to_string()));
+    }
+
+    #[test]
+    fn error_text_skips_notices() {
+        let e = error_text("Warning: this sign-in ends soon\nAPI Error: 500\n", "out");
+        assert_eq!(e, "API Error: 500");
+        assert_eq!(error_text("Warning: x\n", " 出力だけ "), "出力だけ");
+        assert_eq!(tail(" あいうえお ", 3), "うえお");
+    }
+}

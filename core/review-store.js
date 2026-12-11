@@ -10,17 +10,26 @@
  *   io.readComments(rels)               → [{ rel, text, mtime }]（指摘ファイルがあるものだけ）
  *   io.writeComments(rel, text, expect) → { ok, mtime }
  *        text が null ならファイルを消す。今の更新時刻が expect（無ければ 0）と違えば書かずに ok: false
- *   io.statDocs(rels)                   → [{ rel, md_mtime, json_mtime }]（無いものは null か 0）
+ *   io.statDocs(rels)                   → [{ rel, md_mtime, json_mtime, ai_mtime }]（無いものは null か 0）
+ *   io.readAi(rel)                      → { text, mtime } か null（.review/<名前>.ai.json。AIの要約と提案。無ければ AIの提案は出さない）
+ *   io.readAiMany(rels)                 → [{ rel, text, mtime }]（あるものだけ。ツリーの件数用。無ければ件数を出さない）
+ *   io.writeAi(rel, text, expect)       → { ok, mtime }（writeComments と同じ条件付きの書き込み。無ければ採用・却下は 501）
  *   io.openFile(rel)                    → 既定のアプリで開く（画像と external だけ。無ければ /api/open は 501）
  *   io.revealFile(rel)                  → エクスプローラーでそのファイルの場所を開く（ファイル自体は開かない。無ければ /api/reveal は 501）
+ *   io.readViewpoints()                 → root の .review/観点.md の中身か null（無ければ既定の一覧）
+ *   io.defaultViewpoints()              → 既定の観点の一覧（core/viewpoints.md）の中身
+ *   io.findClaude()                     → Claude Code の場所か null（無い環境では依頼文のコピーにする）
+ *   io.runClaude(prompt, deny)          → Claude Code を root で起動し、終わるまで待つ。{ ok, cancelled, err }（仕様書 §14.1 の A）
+ *   io.cancelClaude()                   → 動いている Claude Code を止める
  *
  * 書き込みを条件付きにしているのは、Claude が JSON を直している最中に古い内容で上書きして、その変更を消さないため。
  * JSON の形式・書き戻すタイミング・ID の振り方はスキルとアプリで同じでなければならない（ここが1か所なのはそのため）。
  */
 import { splitBlocks, splitTextBlocks, relink } from './blocks.js';
 import { sha1 } from './sha1.js';
-import { renderBody, renderText, renderImage, renderExternal, renderOther, esc } from './render.js';
+import { renderBody, renderText, renderImage, renderExternal, renderOther, renderFolder, esc } from './render.js';
 import { kindOf, isReviewable, isOpenable, hasText } from './kinds.js';
+import { parseViewpoints, buildRequest, denyRules, FIXED_VIEWPOINT } from './ai-request.js';
 
 /** 次の指摘 ID（c-001 形式）。既存の最大の番号 + 1 */
 export function nextId(comments) {
@@ -51,7 +60,49 @@ export function commentsText(rel, comments) {
   return JSON.stringify(payload, null, 2) + '\n';
 }
 
+/**
+ * AIのファイル（.review/<名前>.ai.json。仕様書 §14.3）の中身を { summary, proposals } にする。
+ * 壊れていれば投げる（書いている途中など。手元の内容で表示を続ける）
+ */
+export function parseAi(r) {
+  if (!r) return { summary: null, proposals: [], extra: {} };
+  const j = JSON.parse(r.text);
+  const { summary, proposals, ...extra } = j && typeof j === 'object' && !Array.isArray(j) ? j : {};
+  return {
+    summary: summary && typeof summary === 'object' ? summary : null,
+    proposals: Array.isArray(proposals) ? proposals.filter((p) => p && typeof p === 'object' && p.id) : [],
+    extra, // source など。書き戻すときにそのまま残す
+  };
+}
+
+/** AIのファイルに書く文字列。画面用の項目（match・blockIndex）は落とす。紐づけ直したアンカーはここで一緒に書き戻る */
+export function aiText(rel, ai) {
+  const payload = { ...(ai.extra || {}), source: rel };
+  if (ai.summary) payload.summary = ai.summary;
+  payload.proposals = ai.proposals.map(({ match, blockIndex, ...p }) => p);
+  return JSON.stringify(payload, null, 2) + '\n';
+}
+
+/**
+ * 提案の今の状態。指摘（comments.json）の aiId を正とする（仕様書 §14.4）：
+ * 採用では2つのファイルを書くので、ai.json だけ書けなかったり、下見のやり直しで上書きされたりしても、二重に採用しないため
+ */
+export function aiStatus(p, comments) {
+  const c = comments.find((x) => x.aiId === p.id);
+  if (c) return { status: 'adopted', adoptedAs: c.id };
+  return { status: p.status === 'adopted' || p.status === 'rejected' ? p.status : 'proposed', adoptedAs: p.adoptedAs ?? null };
+}
+
+/** まだ人が判断していない提案の件数（ツリーの件数） */
+export const pendingAiCount = (proposals, comments) => proposals.filter((p) => aiStatus(p, comments).status === 'proposed').length;
+
 const errText = (e) => String(e?.message || e);
+
+/** 開いたフォルダ全体（仕様書 §13）は、名前が空のファイルとして扱う。io にも空の名前で渡す（root の .review/.folder.*.json） */
+export const FOLDER = '';
+
+/** 要約が古いかの判定の余裕。Claude が MD を読んでから要約を書くまでの間に、同じ秒で保存された程度は古いとみなさない */
+const STALE_SLACK_MS = 2000;
 
 const parseBody = (body) => {
   if (body && typeof body === 'object') return body;
@@ -76,6 +127,7 @@ export class ReviewStore {
    * @param {number} [o.statEveryMs] /api/state のたびに、この間隔より空いていれば更新時刻を確かめる（監視の取りこぼし対策）
    * @param {(rel:string)=>void} [o.onOpen] MD を初めて読み込んだとき（スキルはここで監視を始める）
    * @param {(ext:string)=>string} [o.iconUrl] Office などのファイルのアイコン（既定のアプリのもの）の URL。無ければ画面の共通アイコン
+   * @param {boolean} [o.single]  ファイルを1つだけ開いたか（下見の範囲に「フォルダ全体」を出さない）
    */
   constructor(o) {
     this.root = o.root;
@@ -88,6 +140,9 @@ export class ReviewStore {
     this.statEveryMs = o.statEveryMs ?? 2000;
     this.onOpen = o.onOpen || null;
     this.iconUrl = o.iconUrl || null;
+    this.single = !!o.single;
+    this.run = null; // アプリから起動した Claude Code の実行（仕様書 §14.1）。{ id, kind, scope, doc, started, state, ended?, err?, counts? }
+    this.onRun = null; // (run) => void。始まり・終わりのたびに呼ぶ（アプリのタブの印）
     this.onCount = null; // (未対応の合計) => void。一覧を作るたびに呼ぶ（アプリのタブの件数表示）
     this.docs = new Map(); // rel -> {blocks, comments, version, mtime, jsonMtime, bodySig}
     this.lists = new Map(); // all(true/false) -> { files, dirs, truncated }。onTreeChanged で捨てる
@@ -125,6 +180,7 @@ export class ReviewStore {
 
   /** レビュー画面に出せるか。表に無いファイルは「すべて表示」の一覧にあるときだけ */
   async canShow(rel) {
+    if (rel === FOLDER) return !this.single; // 開いたフォルダ全体（仕様書 §13）。ファイルを1つだけ開いたときは無い
     if (!rel) return false;
     if (kindOf(rel)) return (await this.listDocs()).includes(rel);
     return (await this.listing(true)).files.includes(rel);
@@ -147,6 +203,12 @@ export class ReviewStore {
     // 開いていないファイルの指摘は、あるものだけをまとめて読む
     const want = all.filter((r) => !this.docs.has(r) && isReviewable(r));
     const files = new Map((want.length ? await this.io.readComments(want) : []).map((r) => [r.rel, r]));
+    // AIの提案の件数（未判断のもの）。開いていないファイルは、あるものだけをまとめて読む
+    const aiFiles = new Map((want.length && this.io.readAiMany ? await this.io.readAiMany(want) : []).map((r) => [r.rel, r]));
+    const aiOf = (rel, cs) => {
+      if (this.docs.has(rel)) return pendingAiCount(this.docs.get(rel).ai?.proposals || [], cs);
+      try { return pendingAiCount(parseAi(aiFiles.get(rel)).proposals, cs); } catch { return 0; } // 書いている途中など
+    };
     const out = all.map((rel) => {
       const cs = this.docs.has(rel) ? this.docs.get(rel).comments : parseComments(rel, files.get(rel)).comments;
       const i = rel.lastIndexOf('/');
@@ -158,9 +220,28 @@ export class ReviewStore {
         name: i < 0 ? rel : rel.slice(i + 1),
         open: cs.filter((c) => c.status === 'open').length,
         total: cs.length,
+        ai: aiOf(rel, cs),
       };
     });
-    this.onCount?.(out.reduce((a, d) => a + d.open, 0));
+    // 開いたフォルダ全体への指摘（仕様書 §13）。ツリーの先頭の行とタブの件数に出す
+    this.folderStat = null;
+    if (!this.single) {
+      let cs = [];
+      let n = 0;
+      try {
+        if (this.docs.has(FOLDER)) {
+          const d = this.docs.get(FOLDER);
+          cs = d.comments;
+          n = pendingAiCount(d.ai?.proposals || [], cs);
+        } else {
+          cs = parseComments(FOLDER, (await this.io.readComments([FOLDER])).find((r) => r.rel === FOLDER)).comments;
+          const a = this.io.readAiMany ? (await this.io.readAiMany([FOLDER])).find((r) => r.rel === FOLDER) : null;
+          n = a ? pendingAiCount(parseAi(a).proposals, cs) : 0;
+        }
+      } catch { /* 読めないときは 0 件で出す */ }
+      this.folderStat = { open: cs.filter((c) => c.status === 'open').length, total: cs.length, ai: n };
+    }
+    this.onCount?.(out.reduce((a, d) => a + d.open, 0) + (this.folderStat?.open || 0));
     return out;
   }
 
@@ -231,6 +312,192 @@ export class ReviewStore {
     return [409, { error: '指摘ファイルが書き換え中です。もう一度試してください' }];
   }
 
+  /** AIのファイルに書く。false なら書いていない（外部で書き換えられていた） */
+  async #saveAi(rel) {
+    const d = this.docs.get(rel);
+    const r = await this.io.writeAi(rel, aiText(rel, d.ai), d.aiMtime ?? 0);
+    if (!r.ok) {
+      console.warn(`[競合] ${rel} — AIのファイルが外部で書き換えられていたので、読み直してから書きます`);
+      return false;
+    }
+    d.aiMtime = r.mtime;
+    return true;
+  }
+
+  /** 提案を変える操作（採用・却下・戻す）。作りは #mutate と同じ（外で変わっていたら読み直してやり直す） */
+  async #mutateAi(rel, fn) {
+    const d = await this.ensure(rel);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (attempt) await this.#loadAi(rel, d);
+      if (d.aiMtime === -1) return [503, { error: 'AIのファイルを読めませんでした（書いている途中か、ほかのアプリが使用中の可能性があります）' }];
+      const before = d.ai;
+      d.ai = { ...before, proposals: before.proposals.map((p) => ({ ...p })) };
+      const res = fn(d);
+      if (res[0] !== 200) { d.ai = before; return res; }
+      let ok;
+      try {
+        ok = await this.#saveAi(rel);
+      } catch (e) {
+        d.ai = before;
+        console.error(`[書き込み失敗] ${rel} — ${errText(e)}`);
+        return [503, { error: `AIのファイルに書き込めませんでした — ${errText(e)}` }];
+      }
+      if (ok) return res;
+      d.ai = before;
+    }
+    return [409, { error: 'AIのファイルが書き換え中です（下見の最中かもしれません）。もう一度試してください' }];
+  }
+
+  /**
+   * 要約を画面に出す形にする（仕様書 §14.6）。本文はマークダウンとして描き（html）、
+   * 要約を書いた時刻（created）より後に MD が保存されていれば stale（古い可能性がある）。
+   * 時刻で比べるのは、Claude に本文のハッシュを計算させずに済むように（今の時刻を書くだけでよい）
+   */
+  #summaryView(s, mdMtime) {
+    if (!s || typeof s.body !== 'string' || !s.body.trim()) return null;
+    let html;
+    try { html = this.marked.parse(s.body); } catch { html = `<pre>${esc(s.body)}</pre>`; }
+    const at = Date.parse(s.created || '');
+    return { ...s, html, stale: Number.isFinite(at) && mdMtime > at + STALE_SLACK_MS };
+  }
+
+  /* ---------- Claude Code の起動（仕様書 §14.1） ---------- */
+  /** 下見の最中で、このファイルの ai.json が書き換わるかもしれないか */
+  #busy(rel) {
+    const r = this.run;
+    return !!r && r.state === 'running' && r.kind === 'review' && (r.scope === 'folder' || r.doc === rel);
+  }
+
+  /** 対象の絶対パス（root と同じ区切りで） */
+  #abs(rel) {
+    if (rel == null) return this.root;
+    const sep = this.root.includes('\\') ? '\\' : '/';
+    return this.root.replace(/[\\/]+$/, '') + sep + rel.split('/').join(sep);
+  }
+
+  /**
+   * 下見・要約を頼む。起動できる環境（アプリで Claude Code がある）なら起動して、すぐ返す（終わるのは待たない）。
+   * 起動できなければ { mode: 'copy', text } を返し、画面が依頼文をコピーする（§14.1 の C）
+   */
+  async #startRun(rel, data) {
+    const kind = data.kind === 'summary' ? 'summary' : 'review';
+    if (kind === 'summary' && !hasText(rel)) return [400, { error: 'このファイルは要約できません（MD とテキストだけ）' }];
+    const scope = kind === 'review' && (data.scope === 'folder' || rel === FOLDER) && !this.single ? 'folder' : 'file';
+    let vps = [];
+    if (kind === 'review') {
+      let text = null;
+      try { text = this.io.readViewpoints ? await this.io.readViewpoints() : null; } catch { text = null; }
+      if (text == null) {
+        try { text = this.io.defaultViewpoints ? await this.io.defaultViewpoints() : ''; } catch { text = ''; }
+      }
+      const want = new Set(Array.isArray(data.viewpoints) ? data.viewpoints : []);
+      vps = parseViewpoints(text).filter((v) => want.has(v.name) && (scope === 'folder' || v.scope === 'file'));
+    }
+    const req = { kind, target: this.#abs(scope === 'folder' ? null : rel), scope, viewpoints: vps, extra: data.extra };
+    let claude = null;
+    try { claude = this.io.runClaude && this.io.findClaude ? await this.io.findClaude() : null; } catch { claude = null; }
+    if (!claude) return [200, { mode: 'copy', text: buildRequest(req) }];
+    if (this.run?.state === 'running') return [409, { error: 'Claude Code がすでに動いています。終わるか、取り消してから頼んでください' }];
+
+    const run = { id: Date.now(), kind, scope, doc: rel, started: new Date().toISOString(), state: 'running' };
+    // 書かれたかどうかを終わったあとで見るため、対象の ai.json の更新時刻を覚えておく
+    let watched = [rel];
+    if (scope === 'folder') { try { watched = [FOLDER, ...(await this.listing()).files.filter((r) => hasText(r))]; } catch { watched = [rel]; } }
+    const aiMtimes = async () => {
+      try { return new Map((await this.io.statDocs(watched)).map((x) => [x.rel, x.ai_mtime || 0])); } catch { return null; }
+    };
+    const before = await aiMtimes();
+    this.run = run;
+    this.onRun?.(run);
+    const prompt = buildRequest({ ...req, now: new Date().toISOString() });
+    // 終わるのは待たずに返す（列にも並べない。並べると、その間ほかの操作が止まる）
+    Promise.resolve()
+      .then(() => this.io.runClaude(prompt, denyRules()))
+      .then((r) => r || {}, (e) => ({ ok: false, err: errText(e) }))
+      .then((r) => this.#enqueue(() => this.#finishRun(run, r, before, aiMtimes)))
+      .catch((e) => console.warn(`[Claude Code] ${errText(e)}`));
+    return [200, { mode: 'run', run }];
+  }
+
+  /** 終わった実行の結果を記録する。下見なら、書かれた ai.json を読み直して提案の件数を数える */
+  async #finishRun(run, r, before, aiMtimes) {
+    run.ended = new Date().toISOString();
+    run.state = r.cancelled || run.cancelling ? 'cancelled' : r.ok ? 'done' : 'failed';
+    delete run.cancelling;
+    if (run.state === 'failed') run.err = String(r.err || '').trim().slice(0, 300) || '原因が分かりません';
+    if (run.state === 'done') {
+      // 正常に終わっても、ai.json が1つも書かれていなければ「書かれなかった」（Claude が質問して終わった、など）
+      const after = await aiMtimes();
+      if (before && after && ![...after].some(([rel, m]) => m !== (before.get(rel) || 0))) {
+        run.state = 'empty';
+        run.out = String(r.out || '').trim().slice(-300);
+      }
+    }
+    if (run.state === 'done') {
+      try { await this.#refresh([...this.docs.keys()]); } catch { /* 次の確認で読む */ }
+      if (run.kind === 'review') {
+        try {
+          const idx = await this.docIndex();
+          const of = (rel) => idx.find((x) => x.rel === rel)?.ai || 0;
+          const of2 = (rel) => (rel === FOLDER ? this.folderStat?.ai || 0 : of(rel));
+          run.counts = { all: run.scope === 'folder' ? idx.reduce((a, x) => a + (x.ai || 0), 0) + (this.folderStat?.ai || 0) : of2(run.doc), doc: of2(run.doc) };
+        } catch { /* 件数なしで知らせる */ }
+      }
+    }
+    this.onRun?.(run);
+  }
+
+  /** 提案を探す。今の状態（aiStatus）も付けて返す */
+  #proposal(d, id) {
+    const p = d.ai?.proposals.find((x) => x.id === id);
+    return p ? { p, ...aiStatus(p, d.comments) } : null;
+  }
+
+  /** 採用：指摘を足してから、提案を adopted にする（指摘の aiId が正なので、後半が失敗しても二重には採用しない） */
+  async #adopt(rel, id, data) {
+    if (!this.io.writeAi) return [501, { error: 'この環境では採用できません' }];
+    const d = await this.ensure(rel);
+    try { await this.#loadAi(rel, d); } catch { /* #loadAi は投げない */ } // 下見で書き換わっていても、今のファイルの提案で採る
+    let made = null;
+    const res = await this.#mutate(rel, (dd) => {
+      const hit = this.#proposal(dd, id);
+      if (!hit) return [404, { error: 'この提案はファイルにありません（下見のやり直しで消えた可能性があります）' }];
+      if (hit.status !== 'proposed') return [409, { error: hit.status === 'adopted' ? `この提案は採用済みです（${hit.adoptedAs ?? ''}）` : 'この提案は却下されています。先に「戻す」を押してください' }];
+      const { p } = hit;
+      const body = String(data.body ?? p.body ?? '').trim();
+      if (!body) return [400, { error: '本文が空です' }];
+      const whole = rel === FOLDER ? 'folder' : p.scope === 'doc' ? 'doc' : null; // ファイル全体・フォルダ全体
+      const b = whole ? null : dd.blocks[p.blockIndex];
+      const c = {
+        id: nextId(dd.comments),
+        ...(whole ? { scope: whole } : {}),
+        body,
+        quote: whole ? null : p.quote || null,
+        status: 'open',
+        created: new Date().toISOString(),
+        author: 'ai',
+        aiId: p.id,
+        anchor: whole ? null
+          : b ? { hash: b.hash, index: b.index, type: b.type, path: b.path, prevHash: b.prevHash, nextHash: b.nextHash, content: b.content }
+          : { ...(p.anchor || {}) }, // 紐づけが外れている提案は、元のアンカーのまま（指摘の側でも紐づけ直す）
+      };
+      dd.comments.push(relink([c], dd.blocks)[0]);
+      made = c;
+      return [200, c];
+    });
+    if (res[0] !== 200) return res;
+    const r2 = await this.#mutateAi(rel, (dd) => {
+      const p = dd.ai.proposals.find((x) => x.id === id);
+      if (!p) return [200, null]; // 提案が消えていても、指摘はできている（aiId で採用済みと分かる）
+      p.status = 'adopted';
+      p.adoptedAs = made.id;
+      p.decided = new Date().toISOString();
+      return [200, p];
+    });
+    if (r2[0] !== 200) console.warn(`[採用] ${rel} ${id} — 指摘は足したが、AIのファイルに書けませんでした: ${r2[1]?.error}`);
+    return res;
+  }
+
   /* ---------- ドキュメントの状態 ---------- */
   /** @param reload 指摘もファイルから読み直す（MD と JSON が同時に変わったとき） */
   async #rebuild(rel, reason, reload = false) {
@@ -254,6 +521,7 @@ export class ReviewStore {
       }
     }
     d.comments = relink(src, d.blocks);
+    await this.#loadAi(rel, d);
     // 版は「本文が変わった」印。画面は版が変わると読み直す。中身が同じなら（Excel を保存した、
     // 保存し直しただけ、など）上げない。指摘の変化は画面が /api/state の comments で拾う
     const sig = sha1(md.text);
@@ -284,6 +552,25 @@ export class ReviewStore {
     console.log(`[指摘の外部更新] ${rel} — ${d.comments.length} 件を読み直しました`);
   }
 
+  /**
+   * AIのファイルを読み、提案を今のブロックに紐づける。読むだけで書き戻さない（書き戻しは採用・却下と一緒に作る）。
+   * 読めない・壊れているときは手元の内容のまま（次の確認でまた読む）
+   */
+  async #loadAi(rel, d) {
+    if (!this.io.readAi) { d.ai = { summary: null, proposals: [], extra: {} }; d.aiMtime = 0; return; }
+    try {
+      const r = await this.io.readAi(rel);
+      const { summary, proposals, extra } = parseAi(r);
+      d.ai = { summary, proposals: relink(proposals, d.blocks), extra };
+      d.aiMtime = r ? r.mtime : 0;
+    } catch (e) {
+      console.warn(`[AIのファイルを読めません] ${rel} — ${errText(e)}`);
+      if (d.ai) d.ai = { ...d.ai, proposals: relink(d.ai.proposals, d.blocks) };
+      else d.ai = { summary: null, proposals: [], extra: {} };
+      d.aiMtime = -1; // 次の確認で必ず読み直す
+    }
+  }
+
   /** MD を読み込んでいなければ読み込む */
   async ensure(rel) {
     if (!this.docs.has(rel)) await this.#rebuild(rel, '読み込み');
@@ -304,14 +591,19 @@ export class ReviewStore {
       const d = this.docs.get(s.rel);
       if (!d || !s.md_mtime) continue; // 消えた。一覧の更新で外れる
       const jsonChanged = s.json_mtime && s.json_mtime !== d.jsonMtime;
+      const aiChanged = (s.ai_mtime || 0) !== (d.aiMtime || 0);
       try {
         if (s.md_mtime !== d.mtime) {
           // MD と JSON が同時に変わった（Claude が直して返信を書いた、など）ときは、
-          // メモリ上の古い指摘で紐づけ直さず、ファイルから読ませる
+          // メモリ上の古い指摘で紐づけ直さず、ファイルから読ませる（AIのファイルは毎回読み直す）
           await this.#rebuild(s.rel, 'MD更新', jsonChanged);
           changed.push(s.rel);
-        } else if (jsonChanged) {
-          await this.#reloadComments(s.rel);
+        } else if (jsonChanged || aiChanged) {
+          if (jsonChanged) await this.#reloadComments(s.rel);
+          if (aiChanged) {
+            await this.#loadAi(s.rel, d); // 版は上げない（画面はカードだけ描き直す）
+            console.log(`[AIの提案の外部更新] ${s.rel} — ${d.ai.proposals.length} 件`);
+          }
           changed.push(s.rel);
         }
       } catch (e) {
@@ -335,13 +627,38 @@ export class ReviewStore {
 
   async #handle(url, method, body) {
     if (url.pathname === '/api/docs') {
-      if (url.searchParams.get('all') !== '1') return [200, { root: this.root, docs: await this.docIndex() }];
+      if (url.searchParams.get('all') !== '1') {
+        const docs = await this.docIndex();
+        return [200, { root: this.root, docs, folder: this.folderStat }];
+      }
       const { dirs, truncated } = await this.listing(true);
-      return [200, { root: this.root, docs: await this.docIndex(true), dirs, truncated, limit: LIST_LIMIT }];
+      const docs = await this.docIndex(true);
+      return [200, { root: this.root, docs, folder: this.folderStat, dirs, truncated, limit: LIST_LIMIT }];
+    }
+
+    // 下見の観点の一覧（仕様書 §14.2）と、Claude Code を起動できるか
+    if (url.pathname === '/api/ai/viewpoints' && method === 'GET') {
+      let text = null;
+      try { text = this.io.readViewpoints ? await this.io.readViewpoints() : null; } catch { text = null; }
+      const source = text != null ? 'folder' : 'default';
+      if (text == null) {
+        try { text = this.io.defaultViewpoints ? await this.io.defaultViewpoints() : ''; } catch { text = ''; }
+      }
+      let claude = null;
+      try { claude = this.io.runClaude && this.io.findClaude ? await this.io.findClaude() : null; } catch { claude = null; }
+      return [200, { viewpoints: parseViewpoints(text), source, fixed: FIXED_VIEWPOINT, single: this.single, mode: claude ? 'run' : 'copy' }];
+    }
+    if (url.pathname === '/api/ai/cancel' && method === 'POST') {
+      if (this.run?.state !== 'running' || !this.io.cancelClaude) return [409, { error: '動いていません' }];
+      this.run.cancelling = true;
+      try { await this.io.cancelClaude(); } catch (e) { return [500, { error: errText(e) }]; }
+      return [200, { ok: true }];
     }
 
     const rel = url.searchParams.get('doc');
     if (!(await this.canShow(rel))) return [400, { error: 'doc を指定してください' }];
+
+    if (url.pathname === '/api/ai/run' && method === 'POST') return this.#startRun(rel, parseBody(body));
 
     // エクスプローラーでそのファイルの場所を開く（ファイル自体は開かない。実行もしない）
     if (url.pathname === '/api/reveal' && method === 'POST') {
@@ -354,7 +671,7 @@ export class ReviewStore {
       }
     }
     // 表に無いファイル（「すべて表示」で出たもの）は、ファイル名を出すだけ。指摘は書けない
-    if (!kindOf(rel)) {
+    if (!kindOf(rel) && rel !== FOLDER) {
       if (url.pathname === '/api/state' && method === 'GET') return [200, { version: 0, comments: [], blocks: 0 }];
       return [400, { error: 'このファイルには指摘を書けません' }];
     }
@@ -370,7 +687,7 @@ export class ReviewStore {
         return [500, { error: String(e?.message || e) }];
       }
     }
-    if (!isReviewable(rel)) return [400, { error: 'このファイルはレビュー画面では開けません' }];
+    if (!isReviewable(rel) && rel !== FOLDER) return [400, { error: 'このファイルはレビュー画面では開けません' }];
 
     if (url.pathname === '/api/state' && method === 'GET') {
       if (Date.now() - this.lastStat > this.statEveryMs) {
@@ -379,17 +696,22 @@ export class ReviewStore {
         try { await this.#refresh([rel]); } catch (e) { console.warn(`[確認失敗] ${rel} — ${errText(e)}`); }
       }
       const d = await this.ensure(rel);
-      return [200, { version: d.version, comments: d.comments, blocks: d.blocks.length }];
+      const ai = {
+        summary: this.#summaryView(d.ai.summary, d.mtime),
+        summaryable: hasText(rel), // 要約できるのは MD とテキストだけ
+        proposals: d.ai.proposals.map((p) => ({ ...p, ...aiStatus(p, d.comments) })),
+      };
+      return [200, { version: d.version, comments: d.comments, blocks: d.blocks.length, ai, run: this.run }];
     }
 
     if (url.pathname === '/api/comments' && method === 'POST') {
       const data = parseBody(body);
-      if (data.scope === 'doc') {
-        // ファイル全体への指摘。アンカーは持たない
+      if (data.scope === 'doc' || rel === FOLDER) {
+        // ファイル全体・フォルダ全体への指摘。アンカーは持たない
         return this.#mutate(rel, (d) => {
           const c = {
             id: nextId(d.comments),
-            scope: 'doc',
+            scope: rel === FOLDER ? 'folder' : 'doc',
             body: String(data.body || '').trim(),
             quote: null,
             status: 'open',
@@ -416,6 +738,32 @@ export class ReviewStore {
       });
     }
 
+    // AIの提案の採用・却下・戻す（仕様書 §14.4）
+    const ma = url.pathname.match(/^\/api\/ai\/([\w-]+)\/(adopt|reject|restore)$/);
+    if (ma && method === 'POST') {
+      const [, id, op] = ma;
+      if (this.#busy(rel)) return [409, { error: 'Claude Code が下見をしている最中です。終わってから採用・却下してください' }];
+      const data = parseBody(body);
+      if (op === 'adopt') return this.#adopt(rel, id, data);
+      if (!this.io.writeAi) return [501, { error: 'この環境では変えられません' }];
+      return this.#mutateAi(rel, (d) => {
+        const hit = this.#proposal(d, id);
+        if (!hit) return [404, { error: 'この提案はファイルにありません（下見のやり直しで消えた可能性があります）' }];
+        const { p } = hit;
+        if (hit.status === 'adopted') return [409, { error: `この提案は採用済みです（${hit.adoptedAs ?? ''}）。指摘のほうで「見送り」にしてください` }];
+        if (op === 'reject') {
+          p.status = 'rejected';
+          p.reason = String(data.reason || '').trim() || null;
+          p.decided = new Date().toISOString();
+        } else {
+          p.status = 'proposed';
+          delete p.reason;
+          delete p.decided;
+        }
+        return [200, p];
+      });
+    }
+
     const m = url.pathname.match(/^\/api\/comments\/([\w-]+)$/);
     if (m && method === 'DELETE') {
       return this.#mutate(rel, (d) => {
@@ -439,6 +787,12 @@ export class ReviewStore {
 
   /* ---------- 描画 ---------- */
   async renderBody(rel) {
+    if (rel === FOLDER) {
+      await this.ensure(rel);
+      const counts = {};
+      for (const r of (await this.listing()).files) { const k = kindOf(r); if (k) counts[k] = (counts[k] || 0) + 1; }
+      return renderFolder(this.root, counts);
+    }
     const kind = kindOf(rel);
     if (!kind) return renderOther(rel);
     const d = await this.ensure(rel);
@@ -461,7 +815,7 @@ export class ReviewStore {
     // 置換値に $ が含まれると特殊記号として解釈されるので必ず関数で返す。同じ印が複数あるので replaceAll
     const fill = (s, k, v) => s.replaceAll(k, () => v);
     let html = tpl.html;
-    html = fill(html, '{{TITLE}}', esc(rel.split('/').pop()));
+    html = fill(html, '{{TITLE}}', esc(rel === FOLDER ? `${this.root.split(/[\\/]/).filter(Boolean).pop() || this.root}（フォルダ全体）` : rel.split('/').pop()));
     html = fill(html, '{{ROOT}}', esc(this.root));
     html = fill(html, '{{DOC}}', esc(rel));
     html = fill(html, '{{MERMAID}}', this.mermaid);

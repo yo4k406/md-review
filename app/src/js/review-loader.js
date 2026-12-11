@@ -50,7 +50,7 @@ const rel = (await store.canShow(asked)) ? asked : await store.defaultDoc();
 if (rel) parentMdr.docShown(tab, rel); // タブの復元で、このファイルを開き直せるように
 
 // テンプレートはシェルが起動時に読んで持っている（shell.js の loadTemplates）
-const html = rel
+const html = rel != null // 空の名前はフォルダ全体（仕様書 §13）
   ? await store.renderPage(rel, await parentMdr.templates())
   : '<p style="font-family:sans-serif;padding:40px">開けるファイル（MD・テキスト・画像）が見つかりません</p>';
 

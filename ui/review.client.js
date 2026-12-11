@@ -2,6 +2,7 @@
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
   const DOC = document.body.dataset.doc;
+  const IS_FOLDER = DOC === ''; // 開いたフォルダ全体（仕様書 §13）
   const q = (p) => p + (p.includes('?') ? '&' : '?') + 'doc=' + encodeURIComponent(DOC);
   const api = (p, opt) => fetch(q(p), { headers: { 'Content-Type': 'application/json' }, ...opt }).then((r) => r.json());
   /** 指摘を変える操作。失敗（書き込めない・競合・見つからない）を { ok:false, error } で返す。
@@ -19,6 +20,7 @@
   const SAVE_HINT = '書いた文は残っています。もう一度 Ctrl+Enter で保存してください。';
 
   let comments = [];
+  let ai = { summary: null, proposals: [] }; // AIの要約と提案（.review/<名前>.ai.json。仕様書 §14）
   let filter = 'open';
   let version = null;
   let pending = null; // {blockIndex, quote} か、ファイル全体なら {scope: 'doc'}
@@ -74,6 +76,9 @@
     if (!Array.isArray(s.comments)) return; // 答えられなかった。次の確認で取り直す
     version = s.version;
     comments = s.comments;
+    ai = s.ai && Array.isArray(s.ai.proposals) ? s.ai : { summary: null, proposals: [] };
+    run = s.run || null;
+    renderRun();
     if (editing && !editSnap) {
       // 読み直し直後。指摘がファイルから消えていても、書きかけがあればカードを出して文を残す
       editSnap = comments.find((c) => c.id === editing)
@@ -82,8 +87,8 @@
     }
     // 編集中は、中身が変わったときだけ作り直す（毎回作り直すと入力中の変換が切れる）。
     // 変換の途中なら次の確認まで待つ
-    const json = JSON.stringify(comments);
-    if (!editing || (json !== lastJson && !composing)) { render(); lastJson = json; }
+    const json = JSON.stringify([comments, ai, aiLocked()]);
+    if (!(editing || aiMode) || (json !== lastJson && !composing)) { render(); lastJson = json; }
     pullDocs();
   }
   let lastJson = '';
@@ -134,12 +139,16 @@
 
     const o = comments.filter((c) => c.status === 'open').length;
     $('#counts').innerHTML =
-      `このファイル 未対応 <b>${o}</b> / 全 ${comments.length}` +
-      (orphans.length ? ` <span class="how orphan">孤立 ${orphans.length}</span>` : '');
+      `${IS_FOLDER ? 'このフォルダ全体' : 'このファイル'} 未対応 <b>${o}</b> / 全 ${comments.length}` +
+      (orphans.length ? ` <span class="how orphan">孤立 ${orphans.length}</span>` : '') +
+      (pendingAi().length && !aiHidden ? ` <span class="ai-tag">AI</span> 提案 ${pendingAi().length}` : '');
 
+    renderAi();
+    renderSummary();
     bindCards();
+    bindAiCards();
     markDrafts();
-    const ta = editing && $('.cmt.editing textarea');
+    const ta = (editing || aiMode) && $('.cmt.editing textarea');
     if (ta && keep) {
       ta.scrollTop = keep.top;
       if (keep.focus) { ta.focus(); ta.setSelectionRange(keep.s, keep.e); }
@@ -147,12 +156,14 @@
   }
 
   function card(c) {
-    const how = { exact: '', neighbor: '前後から復元', fuzzy: '類似で追従', orphan: '紐づけ切れ', doc: 'ファイル全体' }[c.match.how];
+    const how = { exact: '', neighbor: '前後から復元', fuzzy: '類似で追従', orphan: '紐づけ切れ', doc: IS_FOLDER ? 'フォルダ全体' : 'ファイル全体' }[c.match.how];
     return `<div class="cmt ${c.status}${c.id === editing ? ' editing' : ''}" data-id="${c.id}" data-blk="${c.blockIndex ?? ''}">
       <div class="meta"><span>${c.id}</span>${how ? `<span class="how ${c.match.how}">${how}</span>` : ''}</div>
       ${c.quote ? `<div class="quote">${esc(c.quote)}</div>` : ''}
+      ${c.author === 'ai' ? aiOrigin(c) : ''}
       ${c.id === editing ? editBox(c) : `<div class="txt">${esc(c.body)}</div>`}
-      ${c.reply ? `<div class="reply">↩ ${esc(c.reply)}</div>` : ''}
+      ${c.author === 'ai' && origOpen.has(c.id) ? `<div class="ai-orig"><span class="ai-tag">AI</span> 元の提案：${esc(ai.proposals.find((p) => p.id === c.aiId)?.body ?? '（AIのファイルに見つかりません）')}</div>` : ''}
+      ${c.reply ? `<div class="reply"><span class="reply-by" title="指摘を反映した Claude Code が書いた返信">Claude の返信</span>↩ ${esc(c.reply)}</div>` : ''}
       ${c.id === editing ? '' : `<div class="acts">
         ${c.status !== 'applied' ? '<button data-a="applied">対応済</button>' : ''}
         ${c.status !== 'open' ? '<button data-a="open">戻す</button>' : ''}
@@ -162,6 +173,389 @@
       </div>`}
     </div>`;
   }
+
+  /* ---------- AIの提案（仕様書 §14） ----------
+   * 人の指摘とは別の欄に、色と「AI」のラベルの両方で出す。採用すると指摘になる（§14.4） */
+  const AI_OPEN = 'mdreview.aiOpen';
+  const AI_HIDE = 'mdreview.aiHide';
+  const aiBox = $('#ai-box');
+  aiBox.open = localStorage.getItem(AI_OPEN) !== '0';
+  aiBox.addEventListener('toggle', () => localStorage.setItem(AI_OPEN, aiBox.open ? '1' : '0'));
+  let aiHidden = localStorage.getItem(AI_HIDE) === '1';
+  let aiFilter = 'proposed';
+  /** 開いている採用・却下の入力欄 { id, kind: 'adopt' | 'reject' }。編集中の指摘と同じく、外部変更で描き直しても保つ */
+  const AI_MODE = 'mdreview.aiMode';
+  let aiMode = (() => {
+    try { const m = JSON.parse(sessionStorage.getItem(AI_MODE) || 'null'); return m && m.doc === DOC ? m : null; } catch { return null; }
+  })();
+  let aiErr = '';
+  let aiBusy = false;
+  const aiKey = (id, kind) => [DOC, 'ai', kind, id].join('\u0000');
+  const origOpen = new Set(); // 「元の提案を見る」を開いている指摘
+
+  function setAiMode(m) {
+    aiMode = m ? { doc: DOC, ...m } : null;
+    aiErr = '';
+    if (aiMode) { setEditing(null); sessionStorage.setItem(AI_MODE, JSON.stringify(aiMode)); }
+    else sessionStorage.removeItem(AI_MODE);
+  }
+
+  const pendingAi = () => ai.proposals.filter((p) => p.status === 'proposed');
+
+  function renderAi() {
+    document.body.classList.toggle('ai-hidden', aiHidden);
+    $('#ai-hide').checked = aiHidden;
+    const by = { proposed: [], adopted: [], rejected: [] };
+    ai.proposals.forEach((p) => (by[p.status] || by.proposed).push(p));
+    // ファイル全体 → 本文の順 → 紐づけが外れたもの
+    const rank = (p) => (p.match?.how === 'doc' ? -1 : p.match?.how === 'orphan' ? 1e9 : p.blockIndex ?? 1e9);
+    const shown = by[aiFilter].slice().sort((a, b) => rank(a) - rank(b));
+    // 開いている入力欄の提案は、状態が変わっても出し続ける（書いた文を失わせない）
+    if (aiMode && !shown.some((p) => p.id === aiMode.id)) {
+      const cur = ai.proposals.find((p) => p.id === aiMode.id);
+      if (cur) shown.unshift(cur); else setAiMode(null);
+    }
+    aiBox.hidden = !ai.proposals.length || aiHidden;
+    $('#ai-count').textContent = by.proposed.length ? `未判断 ${by.proposed.length}件` : '判断済み';
+    $$('#ai-tabs button').forEach((b) => {
+      b.classList.toggle('on', b.dataset.af === aiFilter);
+      b.querySelector('b').textContent = by[b.dataset.af].length;
+    });
+    $('#ai-list').innerHTML = shown.length ? shown.map(aiCard).join('') : '<p class="empty">この分類の提案はありません</p>';
+    // 本文の「AI」の印（未判断のものだけ）
+    const byBlock = new Map();
+    by.proposed.forEach((p) => { if (p.blockIndex != null) byBlock.set(p.blockIndex, (byBlock.get(p.blockIndex) || 0) + 1); });
+    blocks.forEach((el, i) => {
+      const mark = $('.blk-ai', el);
+      if (!mark) return;
+      mark.hidden = !byBlock.has(i);
+      if (byBlock.has(i)) mark.textContent = byBlock.get(i) > 1 ? `AI ${byBlock.get(i)}` : 'AI';
+    });
+    highlightAi(by.proposed);
+  }
+
+  /** 未判断の提案の引用に印を付ける（人の指摘の黄色とは別。紫の点線） */
+  function highlightAi(ps) {
+    $$('mark.qa').forEach((m) => { const parent = m.parentNode; m.replaceWith(...m.childNodes); parent.normalize(); });
+    if (aiHidden) return;
+    for (const p of ps) {
+      const el = blocks[p.blockIndex];
+      if (!p.quote || !el) continue;
+      const walker = document.createTreeWalker(el.querySelector('.blk-body'), NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) {
+        const node = walker.currentNode;
+        const i = node.nodeValue.indexOf(p.quote);
+        if (i < 0) continue;
+        const range = document.createRange();
+        range.setStart(node, i);
+        range.setEnd(node, i + p.quote.length);
+        const mark = document.createElement('mark');
+        mark.className = 'qa';
+        mark.title = 'AIの提案';
+        try { range.surroundContents(mark); } catch { /* タグ跨ぎは諦める */ }
+        break;
+      }
+    }
+  }
+
+  function aiCard(p) {
+    const how = { neighbor: '前後から復元', fuzzy: '類似で追従', orphan: '紐づけ切れ', doc: IS_FOLDER ? 'フォルダ全体' : 'ファイル全体' }[p.match?.how];
+    const rel = Array.isArray(p.related) ? p.related.filter((r) => r && (r.source || r.quote)) : [];
+    const mode = aiMode && aiMode.id === p.id ? aiMode.kind : null;
+    let foot = '';
+    if (mode === 'adopt') {
+      const text = readDrafts()[aiKey(p.id, 'adopt')] ?? p.body ?? '';
+      foot = `<div class="ai-form"><div class="ai-form-l">指摘にする文（直してから保存できます）</div>
+        <textarea class="edit-body" rows="4">${esc(text)}</textarea>
+        ${aiErr ? `<div class="save-err">${esc(aiErr)}</div>` : ''}
+        <div class="edit-acts"><button data-x="cancel">やめる</button><button data-x="adopt" class="primary">指摘にする（Ctrl+Enter）</button></div></div>`;
+    } else if (mode === 'reject') {
+      const text = readDrafts()[aiKey(p.id, 'reject')] ?? '';
+      foot = `<div class="ai-form"><div class="ai-form-l">却下の理由（任意）</div>
+        <textarea class="edit-body" rows="2" placeholder="例: 意図して書き分けている">${esc(text)}</textarea>
+        ${aiErr ? `<div class="save-err">${esc(aiErr)}</div>` : ''}
+        <div class="edit-acts"><button data-x="cancel">やめる</button><button data-x="reject" class="primary">却下する（Ctrl+Enter）</button></div></div>`;
+    } else if (p.status === 'adopted') {
+      foot = `<div class="ai-state">✓ <button class="link" data-x="goto" data-c="${esc(p.adoptedAs || '')}">${esc(p.adoptedAs || '')}</button> として採用</div>`;
+    } else if (p.status === 'rejected') {
+      foot = `<div class="ai-state">却下${p.reason ? `：${esc(p.reason)}` : ''}</div><div class="acts"><button data-x="restore"${aiLocked() ? ' disabled' : ''}>戻す</button></div>`;
+    } else {
+      const lock = aiLocked() ? ' disabled title="Claude Code が下見をしている最中です"' : '';
+      foot = `<div class="acts"><button data-x="adopt-open"${lock}>採用</button><button data-x="reject-open"${lock}>却下</button></div>`;
+    }
+    return `<div class="cmt ai ${p.status}${mode ? ' editing' : ''}" data-ai="${esc(p.id)}" data-blk="${p.blockIndex ?? ''}">
+      <div class="meta"><span class="ai-tag" title="AI（Claude Code）が書いた提案">AI</span>${p.viewpoint ? `<span class="vp">${esc(p.viewpoint)}</span>` : ''}${how ? `<span class="how ${p.match.how}">${how}</span>` : ''}<span class="id">${esc(p.id)}</span></div>
+      ${p.quote ? `<div class="quote">${esc(p.quote)}</div>` : ''}
+      <div class="txt">${esc(p.body || '')}</div>
+      ${rel.length ? `<div class="related">関連する箇所<ul>${rel.map((r) => `<li>${r.source ? relLink(r.source) : 'このファイル'}${r.quote ? `「${esc(r.quote)}」` : ''}</li>`).join('')}</ul></div>` : ''}
+      ${foot}
+    </div>`;
+  }
+
+  /** 関連する箇所のファイル名。同じフォルダの中のファイルなら押して開ける */
+  function relLink(src) {
+    return `<a class="rel-doc" href="/?doc=${encodeURIComponent(src)}">${esc(src)}</a>`;
+  }
+
+  async function aiAct(id, op, payload) {
+    if (aiBusy) return false; // キーの押しっぱなしで二重に送らない
+    aiBusy = true;
+    const r = await change(`/api/ai/${encodeURIComponent(id)}/${op}`, { method: 'POST', body: JSON.stringify(payload || {}) });
+    aiBusy = false;
+    if (!r.ok) {
+      if (aiMode && aiMode.id === id) { aiErr = `${r.error} ${SAVE_HINT}`; render(); }
+      else toast(`${r.error}`);
+      return false;
+    }
+    return r.data;
+  }
+
+  function bindAiCards() {
+    $$('.cmt.ai').forEach((el) => {
+      const id = el.dataset.ai;
+      const ta = $('textarea', el);
+      if (ta) {
+        const kind = aiMode?.kind;
+        ta.addEventListener('click', (e) => e.stopPropagation());
+        ta.addEventListener('input', () => writeDraft(aiKey(id, kind), ta.value));
+        ta.addEventListener('compositionstart', () => { composing = true; });
+        ta.addEventListener('compositionend', () => { composing = false; });
+        ta.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); submitAi(id, kind, ta.value); }
+          if (e.key === 'Escape' && !e.isComposing) { setAiMode(null); render(); }
+        });
+      }
+      $$('[data-x]', el).forEach((b) =>
+        b.addEventListener('click', async (e) => {
+          e.stopPropagation();
+          e.preventDefault();
+          const x = b.dataset.x;
+          if (x === 'adopt-open' || x === 'reject-open') { setAiMode({ id, kind: x.slice(0, -5) }); return render(); }
+          if (x === 'cancel') { setAiMode(null); return render(); }
+          if (x === 'adopt' || x === 'reject') return submitAi(id, x, ta.value);
+          if (x === 'restore') { await aiAct(id, 'restore'); return pull(); }
+          if (x === 'goto') {
+            filter = 'all';
+            $$('#pane-cmts > .tabs button').forEach((t) => t.classList.toggle('on', t.dataset.f === 'all'));
+            render();
+            const c = $(`.cmt[data-id="${b.dataset.c}"]`);
+            if (c) { c.scrollIntoView({ block: 'center' }); flash(c); }
+          }
+        })
+      );
+    });
+    // 関連する箇所のリンクは、カードの「段落へ飛ぶ」より先に効かせる
+    $$('.cmt.ai .rel-doc').forEach((a) => a.addEventListener('click', (e) => e.stopPropagation()));
+  }
+
+  async function submitAi(id, kind, text) {
+    const v = text.trim();
+    if (kind === 'adopt' && !v) { aiErr = '本文が空です。'; return render(); }
+    const ok = await aiAct(id, kind, kind === 'adopt' ? { body: v } : { reason: v });
+    if (!ok) return;
+    writeDraft(aiKey(id, kind), '');
+    setAiMode(null);
+    if (kind === 'adopt') toast(`指摘 ${ok.id} にしました（未対応に入りました）`, 'ok');
+    pull();
+  }
+
+  $$('#ai-tabs button').forEach((b) =>
+    b.addEventListener('click', (e) => {
+      e.preventDefault();
+      aiFilter = b.dataset.af;
+      render();
+    })
+  );
+  $('#ai-hide').addEventListener('change', (e) => {
+    aiHidden = e.target.checked;
+    aiHidden ? localStorage.setItem(AI_HIDE, '1') : localStorage.removeItem(AI_HIDE);
+    if (aiHidden) setAiMode(null);
+    render();
+    docsHtml = null; // ツリーの「AI n」も出し直す
+    pullDocs();
+  });
+
+  /** AIの提案から採用した指摘の印（仕様書 §14.5）。直していれば「編集あり」 */
+  function aiOrigin(c) {
+    const p = ai.proposals.find((x) => x.id === c.aiId);
+    const edited = p && p.body !== c.body;
+    return `<div class="ai-from"><span class="ai-tag">AI</span>AIの提案${c.aiId ? `（${esc(c.aiId)}）` : ''} → 採用${edited ? '<span class="how fuzzy">編集あり</span>' : ''}${
+      p ? `<button class="link" data-orig="${esc(c.id)}">${origOpen.has(c.id) ? '元の提案を閉じる' : '元の提案を見る'}</button>` : ''}</div>`;
+  }
+
+  /* ---------- 要約のタブ（仕様書 §14.6） ----------
+   * 右パネルの上で「指摘」と「要約」を切り替える。要約は Claude Code が .review/<名前>.ai.json の summary に書く */
+  const SIDE_PANE = 'mdreview.sidePane';
+  let sidePane = localStorage.getItem(SIDE_PANE) === 'sum' ? 'sum' : 'cmts';
+  let lastSumHtml = null;
+
+  function showPane(p) {
+    sidePane = p;
+    localStorage.setItem(SIDE_PANE, p);
+    $$('#side-tabs button').forEach((b) => b.classList.toggle('on', b.dataset.p === p));
+    $('#pane-cmts').hidden = p !== 'cmts';
+    $('#pane-sum').hidden = p !== 'sum';
+  }
+  $$('#side-tabs button').forEach((b) => b.addEventListener('click', () => showPane(b.dataset.p)));
+  showPane(sidePane);
+
+  function renderSummary() {
+    const s = ai.summary;
+    let html;
+    if (IS_FOLDER) {
+      html = '<p class="empty">フォルダの要約は作りません（ファイルごとだけ）</p>';
+    } else if (ai.summaryable === false) {
+      html = '<p class="empty">このファイルは要約できません（MD とテキストだけ）</p>';
+    } else if (!s) {
+      html = `<div class="sum-none"><p>まだ要約がありません。</p>
+        <p class="sum-hint">Claude Code が資料を読んで、目的・結論・決まっていないことを短くまとめます。</p>
+        <button class="primary" data-sum="make">要約を作る</button></div>`;
+    } else {
+      const at = s.created ? new Date(s.created) : null;
+      const when = at && !isNaN(at) ? at.toLocaleString('ja-JP', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+      html = `${s.stale ? `<div class="sum-stale">本文が変わった可能性があります（要約のあとで、このファイルが保存されています）<button class="primary" data-sum="make">作り直す</button></div>` : ''}
+        <div class="sum-meta"><span class="ai-tag">AI</span>Claude Code が作成${when ? `・${esc(when)}` : ''}</div>
+        <div class="sum-body">${s.html || esc(s.body)}</div>
+        ${s.stale ? '' : '<div class="sum-acts"><button data-sum="make">作り直す</button></div>'}`;
+    }
+    html += run?.state === 'running' ? '<!--running-->' : ''; // 動いている間はボタンを押せなくする（描き直しの判定に入れる）
+    if (html === lastSumHtml) return; // 同じなら描き直さない（選択やスクロールが戻るため）
+    lastSumHtml = html;
+    $('#sum-body').innerHTML = html;
+    $$('#sum-body [data-sum="make"]').forEach((b) => {
+      b.disabled = run?.state === 'running';
+      b.addEventListener('click', () => requestRun({ kind: 'summary' }));
+    });
+  }
+
+  /**
+   * Claude Code への依頼文をクリップボードに入れる（仕様書 §14.1 の C）。
+   * ブラウザ版と、Claude Code が見つからない PC ではこの形になる
+   */
+  async function copyRequest(text) {
+    let ok = false;
+    try { await navigator.clipboard.writeText(text); ok = true; } catch { /* WebView2 の iframe などで使えないとき */ }
+    if (!ok) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try { ok = document.execCommand('copy'); } catch { ok = false; }
+      ta.remove();
+    }
+    const head = text.split('\n')[0];
+    toast(ok ? `依頼文をコピーしました。Claude Code に貼ってください：「${head}${text.includes('\n') ? ' …' : ''}」` : `コピーできませんでした。Claude Code にこう頼んでください：「${text}」`, ok ? 'ok' : '');
+  }
+
+  /* ---------- Claude Code の起動（仕様書 §14.1） ----------
+   * アプリでは Claude Code を起動し（A）、起動できない環境では依頼文をコピーする（C）。どちらかはサーバが決める */
+  let run = null;
+  let runTimer = null;
+  const RUN_SEEN = 'mdreview.runSeen';
+  const runWhat = (r) => (r.kind === 'summary' ? '要約' : '下見');
+  /** 下見の最中で、この画面の提案が書き換わるかもしれないか（採用・却下を止める） */
+  function aiLocked() {
+    return !!run && run.state === 'running' && run.kind === 'review' && (run.scope === 'folder' || run.doc === DOC);
+  }
+
+  async function requestRun(payload) {
+    const r = await change('/api/ai/run', { method: 'POST', body: JSON.stringify(payload) });
+    if (!r.ok) return toast(r.error), false;
+    if (r.data.mode === 'copy') { await copyRequest(r.data.text); return true; }
+    run = r.data.run;
+    renderRun();
+    render();
+    return true;
+  }
+
+  function elapsed(from) {
+    const s = Math.max(0, Math.round((Date.now() - Date.parse(from)) / 1000));
+    return s < 60 ? `${s}秒` : `${Math.floor(s / 60)}分`;
+  }
+
+  function renderRun() {
+    const bar = $('#run-bar');
+    $('#ai-run').disabled = run?.state === 'running';
+    if (run?.state === 'running') {
+      const where = run.kind === 'summary' ? run.doc.split('/').pop() : run.scope === 'folder' ? 'フォルダ全体' : run.doc.split('/').pop();
+      bar.innerHTML = `<span class="dot"></span><span class="msg">Claude Code が${runWhat(run)}中です（${elapsed(run.started)}）— ${esc(where)}</span><button data-run="cancel">取り消す</button>`;
+      bar.hidden = false;
+      $('[data-run="cancel"]', bar).onclick = async (e) => {
+        e.target.disabled = true;
+        const r = await change('/api/ai/cancel', { method: 'POST' });
+        if (!r.ok) { e.target.disabled = false; toast(r.error); }
+      };
+      if (!runTimer) runTimer = setInterval(renderRun, 5000);
+      return;
+    }
+    bar.hidden = true;
+    if (runTimer) { clearInterval(runTimer); runTimer = null; }
+    if (!run) return;
+    // 終わったことを1回だけ知らせる（同じタブのほかのファイルの画面でも、もう知らせたものは出さない）
+    const key = `${run.id}:${run.state}`;
+    const seen = sessionStorage.getItem(RUN_SEEN) || '';
+    if (seen.split(',').includes(key)) return;
+    sessionStorage.setItem(RUN_SEEN, [key, ...seen.split(',').filter(Boolean)].slice(0, 20).join(','));
+    if (run.state === 'cancelled') return toast(`${runWhat(run)}を取り消しました`);
+    if (run.state === 'failed') return toast(`${runWhat(run)}が失敗しました：${run.err || ''}`);
+    if (run.state === 'empty') return toast(`${runWhat(run)}の結果が書かれませんでした。${run.out ? `Claude Code の出力：${run.out}` : ''}`);
+    if (run.kind === 'summary') {
+      showPane('sum');
+      return toast('要約ができました', 'ai');
+    }
+    const c = run.counts;
+    const here = run.doc === DOC ? `（${IS_FOLDER ? 'フォルダ全体' : 'このファイル'} ${c?.doc ?? 0} 件）` : '';
+    const n = !c ? '' : run.scope === 'folder' ? `提案 ${c.all} 件${here}` : `提案 ${c.doc} 件`;
+    toast(c && c.all === 0 && c.doc === 0 ? '下見が終わりました。提案はありませんでした' : `下見が終わりました。${n}`, 'ai');
+    showPane('cmts');
+    aiFilter = 'proposed';
+    aiBox.open = true;
+  }
+
+  /* 下見の画面（範囲・観点・自由記入） */
+  const dlg = $('#ai-dlg');
+  let dlgMode = 'run';
+  async function openRunDialog() {
+    const r = await api('/api/ai/viewpoints');
+    if (!r || !Array.isArray(r.viewpoints)) return toast('観点の一覧を読めませんでした');
+    dlgMode = r.mode;
+    $('#ai-vp-src').textContent = r.source === 'folder' ? '（このフォルダの .review/観点.md）' : '';
+    $('#ai-scope-folder').hidden = !!r.single;
+    $('input[name="ai-scope"][value="file"]', dlg).closest('label').hidden = IS_FOLDER;
+    $(`input[name="ai-scope"][value="${IS_FOLDER ? 'folder' : 'file'}"]`, dlg).checked = true;
+    $('#ai-vps').innerHTML = r.viewpoints.map((v) =>
+      `<label data-scope="${v.scope}"><input type="checkbox" value="${esc(v.name)}"${v.def ? ' checked' : ''}> ${esc(v.name)}${v.scope === 'folder' ? ' <small>（フォルダ全体のときだけ）</small>' : ''}</label>`).join('');
+    $('#ai-dlg-mode').textContent = r.mode === 'copy'
+      ? 'この環境では Claude Code を起動できません。依頼文をコピーするので、Claude Code に貼ってください。'
+      : '終わるまで数分かかります。その間も指摘は書けます（提案の採用・却下は、終わってから）。';
+    $('[data-d="go"]', dlg).textContent = r.mode === 'copy' ? '依頼文をコピー' : '下見を始める';
+    syncScope();
+    dlg.hidden = false;
+    $('[data-d="go"]', dlg).focus();
+  }
+  function syncScope() {
+    const folder = $('input[name="ai-scope"]:checked', dlg)?.value === 'folder';
+    $$('#ai-vps label', dlg).forEach((l) => {
+      const off = l.dataset.scope === 'folder' && !folder;
+      l.classList.toggle('off', off);
+      $('input', l).disabled = off;
+    });
+  }
+  $$('input[name="ai-scope"]', dlg).forEach((i) => i.addEventListener('change', syncScope));
+  $('[data-d="cancel"]', dlg).addEventListener('click', () => { dlg.hidden = true; });
+  dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.hidden = true; });
+  dlg.addEventListener('keydown', (e) => { if (e.key === 'Escape') dlg.hidden = true; });
+  $('[data-d="go"]', dlg).addEventListener('click', async (e) => {
+    const scope = $('input[name="ai-scope"]:checked', dlg)?.value || 'file';
+    const viewpoints = $$('#ai-vps input:checked:not(:disabled)', dlg).map((i) => i.value);
+    e.target.disabled = true;
+    const ok = await requestRun({ kind: 'review', scope, viewpoints, extra: $('#ai-extra').value });
+    e.target.disabled = false;
+    if (ok) { dlg.hidden = true; $('#ai-extra').value = ''; }
+  });
+  $('#ai-run').addEventListener('click', openRunDialog);
 
   function editBox(c) {
     const text = readDrafts()[editKey(c.id)] ?? c.body;
@@ -241,10 +635,25 @@
   }
 
   /** そのフォルダ配下の未対応の合計 */
-  function sumOpen(node) {
-    let n = node.files.reduce((a, f) => a + f.open, 0);
-    for (const child of node.dirs.values()) n += sumOpen(child);
+  function sumOpen(node, key = 'open') {
+    let n = node.files.reduce((a, f) => a + (f[key] || 0), 0);
+    for (const child of node.dirs.values()) n += sumOpen(child, key);
     return n;
+  }
+  /** AIの提案（未判断）の件数。人の件数とは別に、紫で出す（「AIの提案を隠す」なら出さない） */
+  const aiBadge = (n) => (n && !aiHidden ? `<span class="n-ai" title="AIの提案（未判断）">AI ${n}</span>` : '');
+
+  /**
+   * ツリーの先頭の、開いたフォルダ全体の行（仕様書 §13）。押すとフォルダ全体の画面を出す。
+   * ファイルを1つだけ開いたときは無い（folder が null）
+   */
+  function folderRow(folder) {
+    if (!folder) return '';
+    const root = $('#nav-root').getAttribute('title') || '';
+    const name = root.split(/[\\/]/).filter(Boolean).pop() || root;
+    const badge = folder.total ? `<span class="n ${folder.open ? '' : 'done'}">${folder.open || '✓'}</span>` : '';
+    return `<a class="nav-item nav-root-row ${IS_FOLDER ? 'on' : ''}" href="/?doc=" title="このフォルダ全体への指摘（資料の揃え方・足りない資料など）">
+      <span class="ico ico-dir"></span><span class="nm">${esc(name)}<small>（フォルダ全体）</small></span>${aiBadge(folder.ai)}${badge}</a>`;
   }
 
   function treeHtml(node, depth = 0) {
@@ -259,14 +668,14 @@
           ? `<img class="ico-app" src="${esc(f.icon)}" alt="">`
           : `<span class="ico ${{ image: 'ico-img', text: 'ico-txt', external: 'ico-ext', other: 'ico-other' }[f.kind] || 'ico-md'}"></span>`;
       html += `<a class="nav-item ${f.kind === 'other' ? 'other' : ''} ${f.rel === DOC ? 'on' : ''}" href="/?doc=${encodeURIComponent(f.rel)}"
-        style="${pad}">${ico}<span class="nm" title="${esc(f.rel)}">${esc(f.name)}</span>${badge}</a>`;
+        style="${pad}">${ico}<span class="nm" title="${esc(f.rel)}">${esc(f.name)}</span>${aiBadge(f.ai)}${badge}</a>`;
     }
     // 空のフォルダは後から足すので、名前順に並べ直す
     for (const [name, child] of [...node.dirs].sort((a, b) => a[0].localeCompare(b[0], 'ja'))) {
       const n = sumOpen(child);
       html += `<details class="nav-folder" data-path="${esc(child.path)}"${openDirs.has(child.path) ? ' open' : ''}>
         <summary style="padding-left:${depth * 12 + 6}px"><span class="ico ico-dir"></span><span class="nm" title="${esc(child.path)}">${esc(name)}</span>${
-          n ? `<span class="n">${n}</span>` : ''
+          aiBadge(sumOpen(child, 'ai')) + (n ? `<span class="n">${n}</span>` : '')
         }</summary>${treeHtml(child, depth + 1)}</details>`;
     }
     return html;
@@ -306,11 +715,11 @@
   });
 
   async function pullDocs() {
-    const { docs, dirs = [], truncated, limit } = await (await fetch('/api/docs' + (showAll ? '?all=1' : ''))).json();
+    const { docs, dirs = [], truncated, limit, folder } = await (await fetch('/api/docs' + (showAll ? '?all=1' : ''))).json();
     const trunc = $('#nav-trunc');
     trunc.hidden = !truncated;
     if (truncated) trunc.textContent = `ファイルが多いため、最初の ${limit} 件だけ表示しています`;
-    const html = treeHtml(buildTree(docs, dirs)) || '<p class="empty">該当なし</p>';
+    const html = folderRow(folder) + (treeHtml(buildTree(docs, dirs)) || '<p class="empty">該当なし</p>');
     if (html !== docsHtml) {
       docsHtml = html;
       const box = $('#doc-list');
@@ -319,10 +728,10 @@
       box.scrollTop = top;
       bindTree();
     }
-    const totalOpen = docs.reduce((a, d) => a + d.open, 0);
+    const totalOpen = docs.reduce((a, d) => a + d.open, 0) + (folder?.open || 0);
     const files = docs.filter((d) => d.open > 0).length;
     $('#nav-total').textContent = totalOpen
-      ? `未対応 ${totalOpen} 件 / ${files} ファイル（全 ${docs.length}）`
+      ? `未対応 ${totalOpen} 件 / ${files} ファイル${folder?.open ? '＋フォルダ全体' : ''}（全 ${docs.length}）`
       : `全 ${docs.length} ファイル・未対応なし`;
   }
 
@@ -468,6 +877,13 @@
       e.stopPropagation();
       openComposer(idx, null, el.getBoundingClientRect());
     });
+    $('.blk-ai', el)?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (document.body.classList.contains('side-hidden')) togglePane('side', false);
+      aiBox.open = true;
+      const first = $(`.cmt.ai[data-blk="${idx}"]`);
+      if (first) { first.scrollIntoView({ block: 'center' }); flash(first); }
+    });
     $('.blk-badge', el).addEventListener('click', (e) => {
       e.stopPropagation();
       if (document.body.classList.contains('side-hidden')) togglePane('side', false);
@@ -524,9 +940,9 @@
     if (e.key === 'Escape' && !e.isComposing) closeComposer();
   });
 
-  $$('.tabs button').forEach((b) =>
+  $$('#pane-cmts > .tabs button').forEach((b) =>
     b.addEventListener('click', () => {
-      $$('.tabs button').forEach((x) => x.classList.remove('on'));
+      $$('#pane-cmts > .tabs button').forEach((x) => x.classList.remove('on'));
       b.classList.add('on');
       filter = b.dataset.f;
       render();
@@ -540,7 +956,7 @@
         if (blk) { blk.scrollIntoView({ block: 'center' }); flash(blk); }
       });
       const ta = $('textarea', el);
-      if (ta) {
+      if (ta && !el.classList.contains('ai')) { // AIの提案の入力欄は bindAiCards で
         const id = el.dataset.id;
         ta.addEventListener('click', (e) => e.stopPropagation());
         ta.addEventListener('input', () => writeDraft(editKey(id), ta.value));
@@ -559,11 +975,18 @@
           })
         );
       }
-      $$('.acts button', el).forEach((b) =>
+      $$('[data-orig]', el).forEach((b) =>
+        b.addEventListener('click', (e) => {
+          e.stopPropagation();
+          origOpen.has(b.dataset.orig) ? origOpen.delete(b.dataset.orig) : origOpen.add(b.dataset.orig);
+          render();
+        })
+      );
+      $$('.acts button:not([data-x])', el).forEach((b) =>
         b.addEventListener('click', async (e) => {
           e.stopPropagation();
           const id = el.dataset.id;
-          if (b.dataset.a === 'edit') { setEditing(id); return render(); }
+          if (b.dataset.a === 'edit') { setAiMode(null); setEditing(id); return render(); }
           const r = b.dataset.a === 'delete'
             ? await change(`/api/comments/${id}`, { method: 'DELETE' })
             : await change(`/api/comments/${id}`, { method: 'PATCH', body: JSON.stringify({ status: b.dataset.a }) });
@@ -575,9 +998,10 @@
   }
 
   /** 画面の上に数秒出すお知らせ（一覧は定期的に作り直すので、カードの中に出すと消える） */
-  function toast(msg) {
+  /** 知らせる。kind: 'ok'（できた）・'ai'（AIの下見の結果）。無ければエラーの色 */
+  function toast(msg, kind = '') {
     const t = document.createElement('div');
-    t.className = 'toast';
+    t.className = `toast ${kind}`.trim();
     t.textContent = msg;
     document.body.appendChild(t);
     setTimeout(() => t.remove(), 7000);
@@ -1042,7 +1466,12 @@
 
   // 画像・Office などには段落が無いので、段落・語句への指摘の案内は出さない
   if ($('#doc .img-file')) $('.bar .hint').textContent = '画像への指摘：右の「＋ このファイル全体に指摘」';
-  if ($('#doc .other-file')) {
+  if (IS_FOLDER) {
+    // 開いたフォルダ全体（仕様書 §13）
+    $('.bar .hint').textContent = 'フォルダ全体への指摘：右の「＋ このフォルダ全体に指摘」';
+    $('#doc-add').textContent = '＋ このフォルダ全体に指摘';
+    $('#doc-add').title = '特定のファイルではなく、このフォルダ全体への指摘を書く（資料の揃え方・足りない資料など）';
+  } else if ($('#doc .other-file')) {
     // 表に無いファイル（「すべて表示」で出たもの）は指摘を書けない。エクスプローラーで場所を開くだけ
     $('.bar .hint').textContent = 'このファイルには指摘を書けません';
     $('#doc-add').hidden = true;

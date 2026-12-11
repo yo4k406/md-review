@@ -171,13 +171,19 @@ export function relink(comments, blocks) {
 
   return comments.map((c) => {
     const out = { ...c };
-    // ファイル全体への指摘は、どのブロックにも紐づけない（MD を直しても追いかける必要がない）
-    if (c.scope === 'doc') {
+    // ファイル全体・フォルダ全体への指摘は、どのブロックにも紐づけない（MD を直しても追いかける必要がない）
+    if (c.scope === 'doc' || c.scope === 'folder') {
       out.blockIndex = null;
       out.match = { how: 'doc', score: 1 };
       return out;
     }
     const a = c.anchor || {};
+
+    // 0) ハッシュの無いアンカー（AIの提案。Claude は見出しのパスと本文だけを書く）
+    if (!a.hash && (a.content || c.quote)) {
+      const hit = findLoose(a, c.quote, blocks);
+      if (hit) return link(out, hit, 'exact');
+    }
 
     // 1) 完全一致（同じハッシュが複数あるときは元の位置に近い方）
     const exact = byHash.get(a.hash);
@@ -227,6 +233,31 @@ export function relink(comments, blocks) {
     };
     return c;
   }
+}
+
+/**
+ * ハッシュの無いアンカーの行き先。見出しが同じブロックを優先し、
+ * ① 本文の一致（Claude は記号つきの原文を書くこともあるので、記号を落とした形とも比べる）→ ② 引用を含むブロック
+ */
+function findLoose(a, quote, blocks) {
+  const scoped = blocks.filter((b) => sameHeadingPath(b.path, a.path || []));
+  const pools = scoped.length && scoped.length < blocks.length ? [scoped, blocks] : [blocks];
+  if (a.content) {
+    const raw = normalize(String(a.content));
+    const want = new Set([raw, ...['heading', 'list', 'quote'].map((t) => contentOf(String(a.content), t))]);
+    for (const pool of pools) {
+      const hit = pool.find((b) => want.has(b.content) || normalize(b.raw) === raw);
+      if (hit) return hit;
+    }
+  }
+  if (quote) {
+    const q = normalize(String(quote));
+    for (const pool of pools) {
+      const hit = q && pool.find((b) => b.content.includes(q) || normalize(b.raw).includes(q));
+      if (hit) return hit;
+    }
+  }
+  return null;
 }
 
 function sameHeadingPath(a, b) {

@@ -51,3 +51,18 @@ export function sourceOfComments(jsonName) {
   const k = kindOf(stem);
   return k && k !== 'md' ? stem : stem + '.md'; // Rust の files.rs の source_of_comments と同じ
 }
+
+/**
+ * AIが書くもの（要約と提案）の置き場所の名前（.review/ の中）。名前の付け方は指摘ファイルと同じ。
+ * a.md → a.ai.json ／ a.txt → a.txt.ai.json（Rust の files.rs の ai_name と同じ）
+ */
+export function aiName(name) {
+  return (/\.md$/i.test(name) ? name.slice(0, -3) : name) + '.ai.json';
+}
+
+/** AIのファイルの名前から、元のファイル名を戻す。a.txt.ai.json → a.txt ／ a.ai.json → a.md */
+export function sourceOfAi(jsonName) {
+  const stem = jsonName.replace(/\.ai\.json$/i, '');
+  const k = kindOf(stem);
+  return k && k !== 'md' ? stem : stem + '.md'; // Rust の files.rs の source_of_ai と同じ
+}

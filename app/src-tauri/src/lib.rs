@@ -2,6 +2,7 @@
 //! 受け持つのはファイルまわりだけ（走査・読み書き・監視・ロック・画像配信・外部で開く）。
 //! ブロック分割・指摘の紐づけ・描画は画面側の JS（core/）が行う。スキルと実装を1本にするため。
 
+mod claude;
 mod cli;
 mod data;
 mod files;
@@ -54,6 +55,10 @@ impl AppState {
     /// tab 内のレビュー画面で開くファイル（MD・テキスト・画像）を絶対パスにする。1ファイルだけ開いたタブでは、そのファイル以外は拒否
     fn md(&self, tab: &str, rel: &str) -> Result<PathBuf, String> {
         let (root, kind, doc) = self.target(tab)?;
+        // 開いたフォルダ全体（空の名前。仕様書 §13）。root の .folder.md とみなす → .review/.folder.comments.json
+        if rel.is_empty() {
+            return if kind == Kind::Dir { Ok(root.join(files::FOLDER_MD)) } else { Err("このタブにはフォルダ全体がありません".into()) };
+        }
         if !files::is_reviewable(rel) {
             return Err(format!("レビュー画面では開けません: {rel}"));
         }
@@ -83,6 +88,7 @@ struct DocStat {
     rel: String,
     md_mtime: Option<f64>,
     json_mtime: f64,
+    ai_mtime: f64, // AI の提案ファイル（無ければ 0）
 }
 
 #[derive(Serialize, Clone)]
@@ -149,7 +155,8 @@ fn open_target(app: AppHandle, state: State<AppState>, path: String) -> Result<O
 }
 
 #[tauri::command]
-fn close_target(state: State<AppState>, tab: String) {
+fn close_target(state: State<AppState>, runs: State<claude::Runs>, tab: String) {
+    runs.cancel(&tab); // 下見の途中でタブを閉じたら止める
     let mut t = state.targets.lock().unwrap();
     if let Some(gone) = t.remove(&tab) {
         // 同じロックを他のタブがまだ使っていれば残す
@@ -167,6 +174,37 @@ fn close_all(state: State<AppState>) {
         lock::release(&gone.lock);
     }
     t.clear();
+}
+
+/* ---------- AIの下見（仕様書 §14.1） ---------- */
+
+/// Claude Code の場所。無ければ null（画面は依頼文のコピーにする）
+#[tauri::command]
+fn find_claude() -> Option<String> {
+    claude::find().map(|p| p.to_string_lossy().into_owned())
+}
+
+/// タブの root で Claude Code を起動し、終わるまで待つ（async: 待つ間も画面は動く）
+#[tauri::command(async)]
+fn run_claude(state: State<AppState>, runs: State<claude::Runs>, tab: String, prompt: String, deny: Vec<String>) -> Result<claude::RunResult, String> {
+    let (root, _, _) = state.target(&tab)?;
+    runs.run(&tab, &root, &prompt, &deny)
+}
+
+#[tauri::command]
+fn cancel_claude(runs: State<claude::Runs>, tab: String) -> bool {
+    runs.cancel(&tab)
+}
+
+/// root の .review/観点.md。無ければ null（画面は既定の一覧を使う）。下の階層の観点.md は見ない（§14.2）
+#[tauri::command]
+fn read_viewpoints(state: State<AppState>, tab: String) -> Result<Option<String>, String> {
+    let (root, _, _) = state.target(&tab)?;
+    match std::fs::read(root.join(".review").join("観点.md")) {
+        Ok(b) => Ok(Some(String::from_utf8_lossy(b.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&b)).into_owned())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("観点.md を読めません: {e}")),
+    }
 }
 
 #[tauri::command]
@@ -220,6 +258,17 @@ fn read_comments(state: State<AppState>, tab: String, rel: String) -> Result<Opt
     }
 }
 
+/// AI の提案ファイル（.review/<名前>.ai.json）を読む。無ければ null
+#[tauri::command]
+fn read_ai(state: State<AppState>, tab: String, rel: String) -> Result<Option<Text>, String> {
+    let p = files::ai_path_for(&state.md(&tab, &rel)?);
+    match files::retry_io(|| std::fs::read(&p)) {
+        Ok(bytes) => Ok(Some(Text { text: String::from_utf8_lossy(&bytes).into_owned(), mtime: files::mtime(&p).unwrap_or(0.0) })),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("AI の提案ファイルを読めません: {} — {e}", p.display())),
+    }
+}
+
 #[derive(Serialize)]
 struct CommentsOf {
     rel: String,
@@ -233,15 +282,26 @@ struct CommentsOf {
 /// 「無い」と同じに扱うと、使用中で読めなかっただけで指摘が全部消えたことになる
 #[tauri::command]
 fn read_comments_many(state: State<AppState>, tab: String, rels: Vec<String>) -> Result<Vec<CommentsOf>, String> {
+    read_many(&state, &tab, rels, files::json_current, "指摘ファイル")
+}
+
+/// 複数の MD の AI の提案ファイルを1回で読む。読み方は read_comments_many と同じ
+#[tauri::command]
+fn read_ai_many(state: State<AppState>, tab: String, rels: Vec<String>) -> Result<Vec<CommentsOf>, String> {
+    read_many(&state, &tab, rels, files::ai_path_for, "AI の提案ファイル")
+}
+
+/// path_of で MD から読むファイルを決める。label はエラーの文言に使う
+fn read_many(state: &AppState, tab: &str, rels: Vec<String>, path_of: fn(&Path) -> PathBuf, label: &str) -> Result<Vec<CommentsOf>, String> {
     let strict = rels.len() == 1;
     let mut out = Vec::new();
     for rel in rels {
-        let p = files::json_current(&state.md(&tab, &rel)?);
+        let p = path_of(&state.md(tab, &rel)?);
         let read = if strict { files::retry_io(|| std::fs::read(&p)) } else { std::fs::read(&p) };
         match read {
             Ok(bytes) => out.push(CommentsOf { text: String::from_utf8_lossy(&bytes).into_owned(), mtime: files::mtime(&p).unwrap_or(0.0), rel }),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) if strict => return Err(format!("指摘ファイルを読めません: {} — {e}", p.display())),
+            Err(e) if strict => return Err(format!("{label}を読めません: {} — {e}", p.display())),
             Err(_) => {}
         }
     }
@@ -289,14 +349,39 @@ fn write_comments(state: State<AppState>, tab: String, rel: String, text: Option
     }
 }
 
+/// AI の提案ファイルを書く。text が null なら消す。expect の扱いは write_comments と同じ
+#[tauri::command]
+fn write_ai(state: State<AppState>, tab: String, rel: String, text: Option<String>, expect: f64) -> Result<Written, String> {
+    let p = files::ai_path_for(&state.md(&tab, &rel)?);
+    let _w = state.write.lock().unwrap();
+    let now = files::mtime(&p).unwrap_or(0.0);
+    if now != expect {
+        return Ok(Written { ok: false, mtime: now });
+    }
+    match text {
+        Some(t) => {
+            files::write_atomic(&p, &t)?;
+            Ok(Written { ok: true, mtime: files::mtime(&p).unwrap_or(0.0) })
+        }
+        None => {
+            if p.exists() {
+                files::retry_io(|| std::fs::remove_file(&p)).map_err(|e| format!("消せません: {} — {e}", p.display()))?;
+            }
+            Ok(Written { ok: true, mtime: 0.0 })
+        }
+    }
+}
+
 #[tauri::command]
 fn stat_docs(state: State<AppState>, tab: String, rels: Vec<String>) -> Result<Vec<DocStat>, String> {
     let mut out = Vec::new();
     for rel in rels {
         let p = state.md(&tab, &rel)?;
         out.push(DocStat {
-            md_mtime: files::mtime(&p),
+            // フォルダ全体には本文が無い。「消えた」とみなされないよう、変わらない値を返す
+            md_mtime: if rel.is_empty() { Some(1.0) } else { files::mtime(&p) },
             json_mtime: files::mtime(&files::json_current(&p)).unwrap_or(0.0),
+            ai_mtime: files::mtime(&files::ai_path_for(&p)).unwrap_or(0.0),
             rel,
         });
     }
@@ -448,19 +533,34 @@ fn shown_in_all(root: &Path, p: &Path) -> bool {
 ///   docs/a.md                       → ("docs/a.md", true)
 ///   docs/.review/a.comments.json    → ("docs/a.md", false)（以前の docs/review/ も同じ）
 ///   docs/.review/b.txt.comments.json → ("docs/b.txt", false)
+///   docs/.review/a.ai.json          → ("docs/a.md", false)（AI の提案。以前の review/ は見ない）
 ///   docs/b.txt / docs/c.xlsx        → (そのもの, true)（ツリーに出すもの）
+/// .comments.json と .ai.json は末尾が違うので取り違えない（a.ai.comments.json は a.ai.md の指摘）
 fn classify(root: &Path, p: &Path) -> Option<(String, bool)> {
     let rel = files::to_rel(root, p)?;
     let parts: Vec<&str> = rel.split('/').collect();
     let (name, dirs) = parts.split_last()?;
-    if let Some(src) = files::source_of_comments(name) {
+    let json = match files::source_of_comments(name) {
+        Some(src) => Some((src, true)),
+        None => files::source_of_ai(name).map(|src| (src, false)),
+    };
+    if let Some((src, legacy_ok)) = json {
         let (review, dirs) = dirs.split_last()?;
-        if (*review != files::REVIEW_DIR && *review != files::LEGACY_REVIEW_DIR) || dirs.iter().any(|d| files::skipped(d)) {
+        let in_review = *review == files::REVIEW_DIR || (legacy_ok && *review == files::LEGACY_REVIEW_DIR);
+        if !in_review || dirs.iter().any(|d| files::skipped(d)) {
             return None;
         }
         let mut v: Vec<String> = dirs.iter().map(|s| s.to_string()).collect();
         v.push(src);
-        return Some((v.join("/"), false));
+        let rel = v.join("/");
+        // root の .review/.folder.*.json はフォルダ全体（空の名前）。下の階層のものは見ない
+        if rel == files::FOLDER_MD {
+            return Some((String::new(), false));
+        }
+        if rel.rsplit('/').next() == Some(files::FOLDER_MD) {
+            return None;
+        }
+        return Some((rel, false));
     }
     if files::kind_of(name).is_some() && !dirs.iter().any(|d| files::skipped(d)) && !files::skipped(name) {
         return Some((rel, true));
@@ -576,6 +676,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(state)
+        .manage(claude::Runs::default())
         .manage(Settings { dir: data_dir, lock: Mutex::new(()) })
         // ウィンドウは設定ファイルではなくここで作る。WebView2 のデータの置き場所と起動引数を指定するため
         .setup(move |app| {
@@ -601,8 +702,11 @@ pub fn run() {
             list_md,
             read_md,
             read_comments,
+            read_ai,
             read_comments_many,
             write_comments,
+            read_ai_many,
+            write_ai,
             stat_docs,
             open_file,
             open_external,
@@ -611,7 +715,11 @@ pub fn run() {
             get_settings,
             set_settings,
             open_data_dir,
-            exists
+            exists,
+            find_claude,
+            run_claude,
+            cancel_claude,
+            read_viewpoints
         ])
         .build(tauri::generate_context!())
         .expect("起動に失敗しました");
@@ -619,10 +727,37 @@ pub fn run() {
     app.run(|app, ev| {
         if let RunEvent::Exit = ev {
             // 終了時に自分のロックを片付ける（落ちた場合はスキル側と同じく、次回 PID を見て消す）
+            app.state::<claude::Runs>().cancel_all(); // 動いている下見も止める
             let state = app.state::<AppState>();
             for t in state.targets.lock().unwrap().values() {
                 lock::release(&t.lock);
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classify_paths() {
+        let root = Path::new("R");
+        let c = |rel: &str| classify(root, &root.join(rel));
+        assert_eq!(c("docs/a.md"), Some(("docs/a.md".into(), true)));
+        assert_eq!(c("docs/.review/a.comments.json"), Some(("docs/a.md".into(), false)));
+        assert_eq!(c("docs/review/a.comments.json"), Some(("docs/a.md".into(), false)));
+        assert_eq!(c("docs/.review/b.txt.comments.json"), Some(("docs/b.txt".into(), false)));
+        assert_eq!(c("docs/.review/a.ai.json"), Some(("docs/a.md".into(), false)));
+        assert_eq!(c(".review/.folder.comments.json"), Some(("".into(), false)));
+        assert_eq!(c(".review/.folder.ai.json"), Some(("".into(), false)));
+        assert_eq!(c("docs/.review/.folder.comments.json"), None);
+        assert_eq!(c("docs/.review/表.xlsx.ai.json"), Some(("docs/表.xlsx".into(), false)));
+        assert_eq!(c("docs/review/a.ai.json"), None); // AI の提案は以前の置き場所を見ない
+        assert_eq!(c("docs/a.ai.json"), None);
+        assert_eq!(c(".review/a.ai.comments.json"), Some(("a.ai.md".into(), false)));
+        assert_eq!(c(".review/a.comments.ai.json"), Some(("a.comments.md".into(), false)));
+        assert_eq!(c("node_modules/.review/a.ai.json"), None);
+        assert_eq!(c("docs/c.xlsx"), Some(("docs/c.xlsx".into(), true)));
+    }
 }

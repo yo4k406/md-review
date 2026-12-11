@@ -7,6 +7,7 @@ import { marked } from 'marked';
 /** メモリ上のファイル。更新時刻は書くたびに増える */
 function fakeFs(md) {
   let clock = 1000;
+  let failAi = false; // AIのファイルへの書き込みを失敗させる
   const files = new Map(); // rel(md) -> {text, mtime}, 'json:'+rel -> {text, mtime}
   for (const [rel, text] of Object.entries(md)) files.set(rel, { text, mtime: ++clock });
   const io = {
@@ -20,7 +21,17 @@ function fakeFs(md) {
       files.set('json:' + rel, { text, mtime: ++clock });
       return { ok: true, mtime: clock };
     },
-    statDocs: async (rels) => rels.map((r) => ({ rel: r, md_mtime: files.get(r)?.mtime ?? null, json_mtime: files.get('json:' + r)?.mtime ?? 0 })),
+    statDocs: async (rels) => rels.map((r) => ({ rel: r, md_mtime: files.get(r)?.mtime ?? null, json_mtime: files.get('json:' + r)?.mtime ?? 0, ai_mtime: files.get('ai:' + r)?.mtime ?? 0 })),
+    readAi: async (rel) => (files.has('ai:' + rel) ? { ...files.get('ai:' + rel) } : null),
+    readAiMany: async (rels) => rels.filter((r) => files.has('ai:' + r)).map((r) => ({ rel: r, ...files.get('ai:' + r) })),
+    writeAi: async (rel, text, expect) => {
+      if (failAi) throw new Error('使用中');
+      const cur = files.get('ai:' + rel)?.mtime ?? 0;
+      if (cur !== expect) return { ok: false, mtime: cur };
+      if (text === null) { files.delete('ai:' + rel); return { ok: true, mtime: 0 }; }
+      files.set('ai:' + rel, { text, mtime: ++clock });
+      return { ok: true, mtime: clock };
+    },
   };
   return {
     io,
@@ -28,6 +39,11 @@ function fakeFs(md) {
     /** 外から書き換える（Claude が直した、など） */
     writeJson: (rel, obj) => files.set('json:' + rel, { text: JSON.stringify(obj, null, 2) + '\n', mtime: ++clock }),
     writeMd: (rel, text) => files.set(rel, { text, mtime: ++clock }),
+    /** AIの下見の結果を書く（Claude が書いた） */
+    writeAi: (rel, obj) => files.set('ai:' + rel, { text: typeof obj === 'string' ? obj : JSON.stringify(obj), mtime: ++clock }),
+    ai: (rel) => files.get('ai:' + rel)?.text ?? null,
+    aiJson: (rel) => (files.has('ai:' + rel) ? JSON.parse(files.get('ai:' + rel).text) : null),
+    failAi: (v) => { failAi = v; },
   };
 }
 
@@ -206,4 +222,319 @@ test('review-store: 指摘ファイルが読めない・壊れているときは
   await s.refresh(['a.md']); // 監視からの通知と同じ（/api/state の確認は同じミリ秒だと飛ばされる）
   [, state] = await api(s, '/api/state' + q);
   assert.deepEqual(state.comments.map((c) => [c.body, c.status]), [['Claude が直した', 'applied']]);
+});
+
+test('review-store: AIの提案（ai.json）を読み、段落に紐づけて /api/state で返す。書き戻さない', async () => {
+  const f = fakeFs({ 'a.md': MD });
+  const s = make(f);
+  let [, st] = await api(s, '/api/state' + q);
+  assert.deepEqual(st.ai.proposals, []);
+  const v = st.version;
+
+  const raw = { source: 'a.md', proposals: [{ id: 'a-001', viewpoint: '表記揺れ', body: '揃える', quote: '二つ目', status: 'proposed', anchor: { path: ['見出し'], content: '二つ目の段落。' } }] };
+  f.writeAi('a.md', raw);
+  assert.deepEqual(await s.refresh(['a.md']), ['a.md']);
+  [, st] = await api(s, '/api/state' + q);
+  assert.equal(st.version, v, 'ai.json だけの変化では版を上げない');
+  assert.equal(st.ai.proposals.length, 1);
+  assert.equal(st.ai.proposals[0].blockIndex, 2);
+  assert.equal(st.ai.proposals[0].viewpoint, '表記揺れ');
+  assert.equal(f.ai('a.md'), JSON.stringify(raw), 'ai.json は書き換えない');
+  assert.equal(f.json('a.md'), null, '指摘ファイルは作らない');
+
+  // MD を直しても追いかける
+  f.writeMd('a.md', '# 見出し\n\n足した段落。\n\n一つ目の段落。\n\n二つ目の段落。\n');
+  await s.refresh(['a.md']);
+  [, st] = await api(s, '/api/state' + q);
+  assert.equal(st.ai.proposals[0].blockIndex, 3);
+
+  // 壊れた ai.json（書いている途中）は、手元の提案のまま表示を続ける
+  f.writeAi('a.md', '{"proposals": [');
+  await s.refresh(['a.md']);
+  [, st] = await api(s, '/api/state' + q);
+  assert.equal(st.ai.proposals.length, 1);
+});
+
+const AI = () => ({
+  source: 'a.md',
+  note: '残す項目',
+  proposals: [
+    { id: 'a-001', viewpoint: '表記揺れ', body: '揃える', quote: '二つ目', status: 'proposed', anchor: { path: ['見出し'], content: '二つ目の段落。' } },
+    { id: 'a-002', viewpoint: '曖昧な表現', body: '具体的に', quote: null, status: 'proposed', anchor: { path: ['見出し'], content: '一つ目の段落。' } },
+  ],
+});
+
+test('review-store: 採用すると、直した本文で指摘になり、提案は adopted になる。アンカーも書き戻す', async () => {
+  const f = fakeFs({ 'a.md': MD });
+  f.writeAi('a.md', AI());
+  const s = make(f);
+  let [st, docs] = await api(s, '/api/docs');
+  assert.equal(docs.docs[0].ai, 2, 'ツリーに未判断の件数');
+
+  const [code, c] = await api(s, '/api/ai/a-001/adopt' + q, 'POST', { body: '「二つ目」の書き方を揃える' });
+  assert.equal(code, 200);
+  const saved = f.json('a.md').comments[0];
+  assert.equal(saved.id, c.id);
+  assert.equal(saved.body, '「二つ目」の書き方を揃える');
+  assert.equal(saved.author, 'ai');
+  assert.equal(saved.aiId, 'a-001');
+  assert.equal(saved.status, 'open');
+  assert.equal(saved.quote, '二つ目');
+  assert.equal(saved.anchor.content, '二つ目の段落。');
+  assert.ok(saved.anchor.hash);
+
+  const a = f.aiJson('a.md');
+  assert.equal(a.note, '残す項目', 'ほかの項目は残す');
+  assert.equal(a.proposals[0].status, 'adopted');
+  assert.equal(a.proposals[0].adoptedAs, c.id);
+  assert.ok(a.proposals[0].decided);
+  assert.ok(a.proposals[0].anchor.hash, '紐づけたアンカーを書き戻す');
+  assert.equal('blockIndex' in a.proposals[0], false, '画面用の項目は書かない');
+
+  [st, docs] = await api(s, '/api/docs');
+  assert.equal(docs.docs[0].ai, 1);
+  assert.equal(docs.docs[0].open, 1);
+
+  // 二度は採用できない
+  const [again] = await api(s, '/api/ai/a-001/adopt' + q, 'POST', { body: 'x' });
+  assert.equal(again, 409);
+});
+
+test('review-store: ai.json に書けなくても、指摘の aiId から採用済みと分かる（二重に採用しない）', async () => {
+  const f = fakeFs({ 'a.md': MD });
+  f.writeAi('a.md', AI());
+  const s = make(f);
+  await api(s, '/api/state' + q);
+  f.failAi(true);
+  const [code] = await api(s, '/api/ai/a-002/adopt' + q, 'POST', {});
+  assert.equal(code, 200, '指摘はできる');
+  assert.equal(f.json('a.md').comments[0].body, '具体的に', '本文を送らなければ提案の文のまま');
+  assert.equal(f.aiJson('a.md').proposals[1].status, 'proposed', 'ai.json は書けていない');
+  const [, st] = await api(s, '/api/state' + q);
+  const p = st.ai.proposals.find((x) => x.id === 'a-002');
+  assert.equal(p.status, 'adopted');
+  assert.equal(p.adoptedAs, 'c-001');
+  f.failAi(false);
+  const [again] = await api(s, '/api/ai/a-002/adopt' + q, 'POST', {});
+  assert.equal(again, 409);
+});
+
+test('review-store: 却下と戻す。却下中は採用できない。採用済みは却下できない', async () => {
+  const f = fakeFs({ 'a.md': MD });
+  f.writeAi('a.md', AI());
+  const s = make(f);
+  let [code, p] = await api(s, '/api/ai/a-001/reject' + q, 'POST', { reason: '意図して書き分けている' });
+  assert.equal(code, 200);
+  assert.equal(f.aiJson('a.md').proposals[0].status, 'rejected');
+  assert.equal(f.aiJson('a.md').proposals[0].reason, '意図して書き分けている');
+  assert.equal(f.json('a.md'), null, '指摘は作らない');
+  [code] = await api(s, '/api/ai/a-001/adopt' + q, 'POST', {});
+  assert.equal(code, 409);
+  [code] = await api(s, '/api/ai/a-001/restore' + q, 'POST', {});
+  assert.equal(code, 200);
+  const back = f.aiJson('a.md').proposals[0];
+  assert.equal(back.status, 'proposed');
+  assert.equal('reason' in back, false);
+
+  await api(s, '/api/ai/a-002/adopt' + q, 'POST', {});
+  [code] = await api(s, '/api/ai/a-002/reject' + q, 'POST', {});
+  assert.equal(code, 409);
+  [code] = await api(s, '/api/ai/a-999/reject' + q, 'POST', {});
+  assert.equal(code, 404);
+});
+
+test('review-store: 外で ai.json が書き換えられていたら、読み直してから却下する（相手の変更を消さない）', async () => {
+  const f = fakeFs({ 'a.md': MD });
+  f.writeAi('a.md', AI());
+  const s = make(f);
+  await api(s, '/api/state' + q);
+  const changed = AI();
+  changed.proposals.push({ id: 'a-003', viewpoint: '抜けと漏れ', body: '足りない', status: 'proposed', anchor: { path: ['見出し'], content: '一つ目の段落。' } });
+  f.writeAi('a.md', changed); // 下見のやり直し（refresh の前）
+  const [code] = await api(s, '/api/ai/a-002/reject' + q, 'POST', {});
+  assert.equal(code, 200);
+  const a = f.aiJson('a.md');
+  assert.equal(a.proposals.length, 3, '外で足された提案が残る');
+  assert.equal(a.proposals[1].status, 'rejected');
+});
+
+test('review-store: 要約（summary）をマークダウンとして描いて返す。MD が後で保存されていれば stale', async () => {
+  const f = fakeFs({ 'a.md': MD, 'b.png': '' });
+  // 要約だけの ai.json（提案は無い）。fakeFs の更新時刻は 1000 台なので、それより前の時刻で「古い」を作る
+  f.writeAi('a.md', { source: 'a.md', summary: { body: '- **目的**: 試す', created: '2026-12-11T05:00:00.000Z' }, proposals: [] });
+  const s = make(f);
+  let [, st] = await api(s, '/api/state' + q);
+  assert.equal(st.ai.summaryable, true);
+  assert.match(st.ai.summary.html, /<strong>目的<\/strong>/);
+  assert.equal(st.ai.summary.stale, false);
+  assert.deepEqual(st.ai.proposals, []);
+
+  f.writeAi('a.md', { source: 'a.md', summary: { body: '古い要約', created: '1969-12-31T23:59:50.000Z' } });
+  await s.refresh(['a.md']);
+  [, st] = await api(s, '/api/state' + q);
+  assert.equal(st.ai.summary.stale, true);
+
+  // 本文が空の要約は無いものとして扱う
+  f.writeAi('a.md', { summary: { body: '  ' } });
+  await s.refresh(['a.md']);
+  [, st] = await api(s, '/api/state' + q);
+  assert.equal(st.ai.summary, null);
+
+  [, st] = await api(s, '/api/state?doc=b.png');
+  assert.equal(st.ai.summaryable, false, '画像は要約できない');
+});
+
+test('review-store: 下見の観点の一覧。root の .review/観点.md があればそれ、無ければ既定。起動できなければコピー', async () => {
+  const f = fakeFs({ 'a.md': MD });
+  f.io.defaultViewpoints = async () => '## 既定の観点\n- 既定: 選ぶ\n\n指示';
+  f.io.readViewpoints = async () => null;
+  const s = make(f);
+  let [st, r] = await api(s, '/api/ai/viewpoints');
+  assert.equal(st, 200);
+  assert.equal(r.source, 'default');
+  assert.equal(r.mode, 'copy', 'runClaude が無ければコピー');
+  assert.deepEqual(r.viewpoints, [{ name: '既定の観点', scope: 'file', def: true, body: '指示' }]);
+  f.io.readViewpoints = async () => '## チームの観点\n- 範囲: フォルダ\n\nうちの決まり';
+  [, r] = await api(s, '/api/ai/viewpoints');
+  assert.equal(r.source, 'folder');
+  assert.equal(r.viewpoints[0].name, 'チームの観点');
+
+  // コピーのときは依頼文を返す（時刻は入れない）。範囲が「このファイル」なら、フォルダの観点は入れない
+  [st, r] = await api(s, '/api/ai/run' + q, 'POST', JSON.stringify({ kind: 'review', scope: 'file', viewpoints: ['チームの観点'] }));
+  assert.equal(r.mode, 'copy');
+  assert.match(r.text, /^md-review で R[\\/]a\.md を下見して/);
+  assert.doesNotMatch(r.text, /チームの観点|今の時刻/);
+  [, r] = await api(s, '/api/ai/run' + q, 'POST', JSON.stringify({ kind: 'review', scope: 'folder', viewpoints: ['チームの観点'], extra: '新人目線で' }));
+  assert.match(r.text, /^md-review で R を下見して/);
+  assert.match(r.text, /## チームの観点\nうちの決まり/);
+  assert.match(r.text, /ほかに見てほしいこと: 新人目線で/);
+});
+
+test('review-store: アプリから Claude Code を起動する。動いている間は採用・却下できず、終わったら件数を数える', async () => {
+  const f = fakeFs({ 'a.md': MD, 'b.md': MD });
+  f.writeAi('a.md', { proposals: [{ id: 'a-001', body: '前からある', status: 'proposed', anchor: null, scope: 'doc' }] });
+  let finish;
+  const calls = [];
+  f.io.findClaude = async () => 'claude.exe';
+  f.io.defaultViewpoints = async () => '';
+  f.io.runClaude = (prompt, deny) => { calls.push({ prompt, deny }); return new Promise((res) => { finish = res; }); };
+  f.io.cancelClaude = async () => finish({ ok: false, cancelled: true });
+  const s = make(f);
+  const runs = [];
+  s.onRun = (r) => runs.push(r.state);
+  await api(s, '/api/state' + q);
+
+  let [st, r] = await api(s, '/api/ai/run' + q, 'POST', JSON.stringify({ kind: 'review', scope: 'folder' }));
+  assert.equal(st, 200);
+  assert.equal(r.mode, 'run');
+  assert.match(calls[0].prompt, /今の時刻は \d{4}-/, 'Bash が使えないので時刻を渡す');
+  assert.ok(calls[0].deny.includes('Edit(**/*.md)') && calls[0].deny.includes('Edit(**/*.comments.json)'));
+  assert.ok(!calls[0].deny.some((d) => d.includes('*.json)') && !d.includes('comments')), 'ai.json は禁止しない');
+  [, r] = await api(s, '/api/state' + q);
+  assert.equal(r.run.state, 'running');
+  [st] = await api(s, '/api/ai/a-001/reject' + q, 'POST', '{}');
+  assert.equal(st, 409, '下見の最中は却下できない');
+  [st] = await api(s, '/api/ai/run' + q, 'POST', JSON.stringify({ kind: 'summary' }));
+  assert.equal(st, 409, '同時に2つは動かさない');
+
+  // Claude が b.md に提案を書いて終わる
+  f.writeAi('b.md', { proposals: [{ id: 'a-001', body: 'x', status: 'proposed', anchor: null, scope: 'doc' }, { id: 'a-002', body: 'y', status: 'proposed', anchor: null, scope: 'doc' }] });
+  finish({ ok: true });
+  await new Promise((res) => setTimeout(res, 20));
+  [, r] = await api(s, '/api/state' + q);
+  assert.equal(r.run.state, 'done');
+  assert.deepEqual(r.run.counts, { all: 3, doc: 1 });
+  assert.deepEqual(runs, ['running', 'done']);
+  [st] = await api(s, '/api/ai/a-001/reject' + q, 'POST', '{}');
+  assert.equal(st, 200, '終われば却下できる');
+
+  // 取り消し
+  await api(s, '/api/ai/run' + q, 'POST', JSON.stringify({ kind: 'summary' }));
+  assert.match(calls[1].prompt, /を要約して。md-review スキルの「要約の作法」/);
+  [st] = await api(s, '/api/ai/cancel', 'POST');
+  assert.equal(st, 200);
+  await new Promise((res) => setTimeout(res, 20));
+  [, r] = await api(s, '/api/state' + q);
+  assert.equal(r.run.state, 'cancelled');
+
+  // 失敗
+  f.io.runClaude = async () => ({ ok: false, err: 'API Error: 500' });
+  await api(s, '/api/ai/run' + q, 'POST', JSON.stringify({ kind: 'summary' }));
+  await new Promise((res) => setTimeout(res, 20));
+  [, r] = await api(s, '/api/state' + q);
+  assert.equal(r.run.state, 'failed');
+  assert.equal(r.run.err, 'API Error: 500');
+});
+
+test('review-store: 正常に終わっても ai.json が書かれていなければ empty（Claude が質問して終わった、など）', async () => {
+  const f = fakeFs({ 'a.md': MD });
+  f.io.findClaude = async () => 'claude.exe';
+  f.io.runClaude = async (prompt) => {
+    assert.match(prompt, /質問はしない/);
+    return { ok: true, out: 'どちらで進めましょうか？' };
+  };
+  const s = make(f);
+  await api(s, '/api/ai/run' + q, 'POST', JSON.stringify({ kind: 'summary' }));
+  await new Promise((res) => setTimeout(res, 20));
+  let [, r] = await api(s, '/api/state' + q);
+  assert.equal(r.run.state, 'empty');
+  assert.equal(r.run.out, 'どちらで進めましょうか？');
+
+  f.io.runClaude = async () => { f.writeAi('a.md', { summary: { body: '- 要約', created: new Date().toISOString() } }); return { ok: true }; };
+  await api(s, '/api/ai/run' + q, 'POST', JSON.stringify({ kind: 'summary' }));
+  await new Promise((res) => setTimeout(res, 20));
+  [, r] = await api(s, '/api/state' + q);
+  assert.equal(r.run.state, 'done');
+  assert.ok(r.ai.summary);
+});
+
+test('review-store: 開いたフォルダ全体への指摘（空の名前）。件数・採用・1ファイルのときは無い', async () => {
+  const f = fakeFs({ 'a.md': MD });
+  // フォルダ全体には本文が無い。statDocs は「消えた」とみなされない値を返す（Rust・ブラウザ版と同じ）
+  const stat = f.io.statDocs;
+  f.io.statDocs = async (rels) => (await stat(rels)).map((s) => (s.rel === '' ? { ...s, md_mtime: 1 } : s));
+  let counted = null;
+  const s = make(f);
+  s.onCount = (n) => { counted = n; };
+  assert.equal(await s.canShow(''), true);
+  const fq = '?doc=';
+  let [st, r] = await api(s, '/api/state' + fq);
+  assert.equal(st, 200);
+  assert.equal(r.ai.summaryable, false, 'フォルダの要約は作らない');
+
+  [st, r] = await api(s, '/api/comments' + fq, 'POST', JSON.stringify({ body: '資料が足りない' }));
+  assert.equal(st, 200);
+  assert.equal(r.scope, 'folder');
+  assert.equal(r.anchor, null);
+  assert.deepEqual(f.json('').comments.map((c) => c.scope), ['folder']);
+  [, r] = await api(s, '/api/state' + fq);
+  assert.equal(r.comments[0].match.how, 'doc');
+
+  // ツリーの件数とタブの件数に入る
+  [, r] = await api(s, '/api/docs');
+  assert.deepEqual(r.folder, { open: 1, total: 1, ai: 0 });
+  assert.equal(counted, 1);
+
+  // フォルダ全体への提案を採用すると、フォルダ全体の指摘になる
+  f.writeAi('', { proposals: [{ id: 'a-001', viewpoint: '構成', body: '用語集が無い', status: 'proposed', anchor: null, scope: 'folder' }] });
+  await s.refresh(['']);
+  [, r] = await api(s, '/api/docs');
+  assert.equal(r.folder.ai, 1);
+  [st, r] = await api(s, '/api/ai/a-001/adopt' + fq, 'POST', JSON.stringify({ body: '用語集を足す' }));
+  assert.equal(st, 200);
+  assert.equal(r.scope, 'folder');
+  assert.equal(f.json('').comments.length, 2);
+  assert.equal(f.aiJson('').proposals[0].status, 'adopted');
+
+  // ページ
+  const html = await s.renderPage('', { html: '{{TITLE}}|{{BODY}}', css: '', js: '' });
+  assert.match(html, /^R（フォルダ全体）\|/);
+  assert.match(html, /folder-file/);
+  assert.match(html, /MD 1/);
+
+  // ファイルを1つだけ開いたときは無い
+  const one = new ReviewStore({ root: 'R', firstDoc: 'a.md', single: true, io: f.io, marked, mediaUrl: (x) => x, statEveryMs: 0 });
+  assert.equal(await one.canShow(''), false);
+  [, r] = await api(one, '/api/docs');
+  assert.equal(r.folder, null);
 });

@@ -5,7 +5,7 @@
 //
 //   skill/SKILL.md          → <dest>/SKILL.md
 //   skill/scripts/*         → <dest>/scripts/
-//   core/*.js               → <dest>/scripts/core/
+//   core/*.js・core/*.md     → <dest>/scripts/core/（.md は下見の観点の既定の一覧 viewpoints.md）
 //   marked・mermaid         → <dest>/scripts/vendor/（scripts/vendor.mjs。アプリと同じもの）
 //   ui/*                    → <dest>/templates/
 //   release の md-review.exe → <dest>/bin/md-review.exe（あれば。--no-exe で飛ばす）
@@ -61,7 +61,7 @@ const put = (from, to) => {
 
 put(path.join(src.skill, 'SKILL.md'), path.join(dest, 'SKILL.md'));
 put(path.join(src.skill, 'scripts'), path.join(dest, 'scripts'));
-for (const f of fs.readdirSync(src.core).filter((f) => f.endsWith('.js'))) {
+for (const f of fs.readdirSync(src.core).filter((f) => f.endsWith('.js') || f.endsWith('.md'))) {
   put(path.join(src.core, f), path.join(dest, 'scripts', 'core', f));
 }
 put(src.ui, path.join(dest, 'templates'));

@@ -110,6 +110,7 @@ async function openTarget(path, opts = {}) {
   };
   t.el = tabEl(t);
   store.onCount = (n) => setBadge(t, n);
+  store.onRun = (run) => setRunMark(t, run);
 
   const f = document.createElement('iframe');
   f.name = `tab-${r.tab}`; // ローダーは window.name で自分のタブを知る（iframe 内の移動でも保たれる）
@@ -134,10 +135,37 @@ async function openTarget(path, opts = {}) {
   return t;
 }
 
+/**
+ * アプリから起動した Claude Code の印（仕様書 §14.1）。動いている間は紫の点、
+ * 終わったときに別のタブを見ていれば「済」を出し、そのタブを開くまで残す
+ */
+function setRunMark(t, run) {
+  let m = t.el.querySelector('.run');
+  if (!m) {
+    m = document.createElement('span');
+    m.className = 'run';
+    t.el.querySelector('.nm').after(m);
+  }
+  const what = run.kind === 'summary' ? '要約' : '下見';
+  if (run.state === 'running') {
+    m.className = 'run on';
+    m.textContent = '';
+    m.title = `Claude Code が${what}をしています`;
+  } else if (active !== t.id) {
+    m.className = `run done ${run.state}`;
+    m.textContent = { done: '済', failed: '失敗', empty: '要確認', cancelled: '取消' }[run.state] || '済';
+    m.title = { done: `${what}が終わりました`, failed: `${what}が失敗しました`, empty: `${what}の結果が書かれませんでした`, cancelled: `${what}を取り消しました` }[run.state] || '';
+  } else {
+    m.className = 'run';
+  }
+}
+
 function activate(id) {
   const t = byId(id);
   if (!t) return;
   active = id;
+  const seen = t.el.querySelector('.run.done');
+  if (seen) seen.className = 'run'; // 開いたので「済」を消す
   for (const x of tabs) {
     x.el.classList.toggle('on', x.id === id);
     x.el.setAttribute('aria-selected', String(x.id === id));

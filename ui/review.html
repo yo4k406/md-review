@@ -37,7 +37,18 @@
   </article>
 
   <aside id="side">
+    <div id="run-bar" hidden></div>
+    <div class="side-tabs" id="side-tabs">
+      <button data-p="cmts" class="on">指摘</button>
+      <button data-p="sum"><span class="ai-tag">AI</span> 要約</button>
+    </div>
+    <div id="pane-sum" hidden>
+      <div id="sum-body"></div>
+    </div>
+    <div id="pane-cmts">
     <button id="doc-add" title="特定の段落ではなく、このファイル全体への指摘を書く">＋ このファイル全体に指摘</button>
+    <button id="ai-run" title="Claude Code に、表記揺れ・矛盾などを先に見てもらい、AIの提案として出す"><span class="ai-tag">AI</span>で下見</button>
+    <label class="ai-hide" title="AIの提案の欄・本文の「AI」の印・ツリーの「AI n」をすべて隠す（採用した指摘はそのまま出る）"><input type="checkbox" id="ai-hide"> AIの提案を隠す</label>
     <div class="tabs">
       <button data-f="open" class="on">未対応</button>
       <button data-f="applied">対応済</button>
@@ -49,6 +60,17 @@
       <div id="orphan-list"></div>
     </div>
     <div id="list"></div>
+    <details id="ai-box" hidden>
+      <summary><span class="ai-tag">AI</span>AIの提案 <span id="ai-count"></span></summary>
+      <p class="ai-note">Claude Code が下見で書いた提案です。まだ指摘ではありません（採用すると指摘になります）。</p>
+      <div class="tabs" id="ai-tabs">
+        <button data-af="proposed" class="on">未判断 <b></b></button>
+        <button data-af="adopted">採用済み <b></b></button>
+        <button data-af="rejected">却下 <b></b></button>
+      </div>
+      <div id="ai-list"></div>
+    </details>
+    </div>
   </aside>
 </main>
 
@@ -70,6 +92,23 @@
     </span>
   </div>
   <div id="lb-stage" title="ドラッグで移動／ホイールで拡大縮小"><div id="lb-canvas"></div></div>
+</div>
+
+<div id="ai-dlg" hidden>
+  <div class="dlg" role="dialog" aria-labelledby="ai-dlg-h">
+    <h3 id="ai-dlg-h"><span class="ai-tag">AI</span>で下見</h3>
+    <p class="dlg-note">Claude Code が資料を読み、気になるところを「AIの提案」として書きます。本文と指摘は書き換えません。</p>
+    <div class="dlg-sec">範囲</div>
+    <label><input type="radio" name="ai-scope" value="file" checked> このファイル</label>
+    <label id="ai-scope-folder"><input type="radio" name="ai-scope" value="folder"> フォルダ全体</label>
+    <div class="dlg-sec">観点 <span id="ai-vp-src"></span></div>
+    <label class="fixed"><input type="checkbox" checked disabled> 表記揺れ（いつも見る）</label>
+    <div id="ai-vps"></div>
+    <div class="dlg-sec">ほかに見てほしいこと（任意）</div>
+    <textarea id="ai-extra" rows="2" placeholder="例: 新しく入った人が読んで分かるか"></textarea>
+    <p class="dlg-note" id="ai-dlg-mode"></p>
+    <div class="edit-acts"><button data-d="cancel">やめる</button><button data-d="go" class="primary">下見を始める</button></div>
+  </div>
 </div>
 
 <div id="composer" hidden>

@@ -14,7 +14,7 @@ const crypto = require('node:crypto');
 // core/ はデスクトップ版と共通。ソースは C:\Dev\md-review（skill/ と core/）が正で、npm run publish-skill で発行する（ここでは直さない）
 const { ReviewStore, LIST_LIMIT } = require('./core/review-store.js');
 const { encodePath } = require('./core/render.js');
-const { kindOf, isReviewable, commentsName } = require('./core/kinds.js');
+const { kindOf, isReviewable, commentsName, aiName } = require('./core/kinds.js');
 
 /** 既定のアプリで開く（Word・Excel・draw.io・画像）。テストでは MD_REVIEW_NO_OPEN=1 で開いたことにするだけ */
 function openWithDefaultApp(abs) {
@@ -140,8 +140,10 @@ function listAll() {
 
 /* 指摘ファイルは MD と同じ階層の .review/ に置く（'.' 始まりなので走査の対象にもならない）。
  * 以前は review/ に置いていた。そちらにしか無ければそちらを読み、書くときに .review/ へ移して review/ 側を消す。 */
+/** 開いたフォルダ全体（空の名前。仕様書 §13）は、root にある「.folder.md」というファイルとみなす → root の .review/.folder.comments.json */
+const virt = (rel) => (rel === '' ? '.folder.md' : rel);
 const jsonIn = (rel, dir) => {
-  const abs = path.join(root, rel);
+  const abs = path.join(root, virt(rel));
   return path.join(path.dirname(abs), dir, commentsName(path.basename(abs)));
 };
 const jsonPathFor = (rel) => jsonIn(rel, '.review');
@@ -151,6 +153,11 @@ const jsonCurrent = (rel) => {
   if (fs.existsSync(p)) return p;
   const old = jsonIn(rel, 'review');
   return fs.existsSync(old) ? old : p;
+};
+/** AIが書くもの（要約と提案）。.review/ にだけ置く（以前の review/ は見ない） */
+const aiPathFor = (rel) => {
+  const abs = path.join(root, virt(rel));
+  return path.join(path.dirname(abs), '.review', aiName(path.basename(abs)));
 };
 /** 以前の review にあった指摘ファイルを消す。空になった review フォルダも消す */
 function dropLegacy(old) {
@@ -244,8 +251,32 @@ const io = {
   statDocs: (rels) =>
     rels.map((rel) => {
       const md = path.join(root, rel);
-      return { rel, md_mtime: fs.existsSync(md) ? fs.statSync(md).mtimeMs : null, json_mtime: statOf(jsonCurrent(rel)) };
+      // フォルダ全体には本文が無い。「消えた」とみなされないよう、変わらない値を返す
+      const mdMtime = rel === '' ? 1 : fs.existsSync(md) ? fs.statSync(md).mtimeMs : null;
+      return { rel, md_mtime: mdMtime, json_mtime: statOf(jsonCurrent(rel)), ai_mtime: statOf(aiPathFor(rel)) };
     }),
+  readAi: (rel) => {
+    const p = aiPathFor(rel);
+    if (!fs.existsSync(p)) return null;
+    return { text: retryIo(() => fs.readFileSync(p, 'utf8')), mtime: fs.statSync(p).mtimeMs };
+  },
+  readAiMany: (rels) =>
+    rels.filter((rel) => fs.existsSync(aiPathFor(rel))).flatMap((rel) => {
+      try { const p = aiPathFor(rel); return [{ rel, text: fs.readFileSync(p, 'utf8'), mtime: fs.statSync(p).mtimeMs }]; }
+      catch { return []; } // 件数用。読めなければ飛ばす
+    }),
+  // writeComments と同じ条件付きの書き込み（Claude が下見で書いている最中に上書きしないため）
+  writeAi: (rel, text, expect) => {
+    const p = aiPathFor(rel);
+    if (statOf(p) !== expect) return { ok: false, mtime: statOf(p) };
+    if (text === null) {
+      if (fs.existsSync(p)) retryIo(() => fs.unlinkSync(p));
+      return { ok: true, mtime: 0 };
+    }
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    retryIo(() => fs.writeFileSync(p, text, 'utf8'));
+    return { ok: true, mtime: statOf(p) };
+  },
   // 一覧に載っているもの（store が確かめる）だけが来る。念のため対象フォルダの外は断る
   openFile: (rel) => {
     const abs = path.resolve(root, rel);
@@ -257,14 +288,20 @@ const io = {
     if (!abs.startsWith(root + path.sep) || !fs.existsSync(abs)) throw new Error(`開けません: ${rel}`);
     revealInExplorer(abs);
   },
+  // 下見の観点（仕様書 §14.2）。ブラウザ版は Claude Code を起動しない（runClaude が無い）ので、依頼文のコピーになる
+  readViewpoints: () => {
+    try { return fs.readFileSync(path.join(root, '.review', '観点.md'), 'utf8').replace(/^﻿/, ''); } catch { return null; }
+  },
+  defaultViewpoints: () => fs.readFileSync(path.join(__dirname, 'core', 'viewpoints.md'), 'utf8'),
 };
 
 /* MD と指摘ファイルを 800ms ごとに確かめる。変わっていれば読み直す（中で更新時刻を比べる） */
 function watch(rel) {
   const check = () => store.refresh([rel]).catch((e) => console.error(e));
-  fs.watchFile(path.join(root, rel), { interval: 800 }, check);
+  if (rel !== '') fs.watchFile(path.join(root, rel), { interval: 800 }, check); // フォルダ全体には本文が無い
   fs.watchFile(jsonPathFor(rel), { interval: 800 }, check);
   fs.watchFile(jsonIn(rel, 'review'), { interval: 800 }, check); // 以前の置き場所（移す前）
+  fs.watchFile(aiPathFor(rel), { interval: 800 }, check); // AIの要約と提案
 }
 
 /* ---------- HTML ---------- */
@@ -291,6 +328,7 @@ const store = new ReviewStore({
   docUrl: (rel, hash) => `/?doc=${encodeURIComponent(rel)}${hash}`,
   mermaid: MERMAID_ENTRY,
   onOpen: watch,
+  single: !!firstDoc,
 });
 const templates = () => ({ html: read('templates/review.html'), css: read('templates/review.css'), js: read('templates/review.client.js') });
 
@@ -348,7 +386,7 @@ const server = http.createServer((req, res) => {
     return (async () => {
       const rel = url.searchParams.get('doc');
       const pick = (await store.canShow(rel)) ? rel : await store.defaultDoc();
-      const html = pick
+      const html = pick != null // 空の名前はフォルダ全体（仕様書 §13）
         ? await store.renderPage(pick, templates())
         : '<p style="font-family:sans-serif;padding:40px">開けるファイル（MD・テキスト・画像）が見つかりません</p>';
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });

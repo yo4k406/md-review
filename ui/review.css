@@ -2,6 +2,7 @@
   --navy: #1E2761; --amber: #F5A623; --ink: #24263A; --gray: #6B6F80;
   --off: #F4F3EE; --line: #E2E0D7; --card: #fff;
   --open: #D9534F; --applied: #4C9A6A; --wont: #9AA0AE;
+  --ai: #6B4FBB; --ai-bg: #F4F1FB; /* AIが書いたもの。色だけに頼らず「AI」の文字も必ず出す */
   --navw: 240px; --sidew: 340px; /* 左右パネルの幅。畳むと 0 になる */
 }
 * { box-sizing: border-box; }
@@ -182,6 +183,12 @@ body.resizing-v { cursor: row-resize; user-select: none; }
   border-radius: 10px; background: var(--open); color: #fff;
   font-size: 11px; line-height: 20px; text-align: center; cursor: pointer;
 }
+/* AIの提案がある段落の印（人の指摘の件数とは別。件数の下に置く） */
+.blk-ai {
+  position: absolute; top: 58px; right: 9px; height: 18px; padding: 0 5px;
+  border: 1px solid var(--ai); border-radius: 4px; background: var(--ai-bg); color: var(--ai);
+  font-size: 10px; font-weight: 700; line-height: 16px; cursor: pointer;
+}
 
 #doc h1 { font-size: 26px; border-bottom: 2px solid var(--navy); padding-bottom: 8px; }
 #doc h2 { font-size: 20px; color: var(--navy); }
@@ -343,6 +350,109 @@ mark.q { background: #FFE9B8; border-bottom: 2px solid var(--amber); padding: 1p
 #orphans h3 { margin: 0 0 8px; font-size: 12px; color: var(--open); }
 .empty { color: var(--gray); font-size: 12px; text-align: center; padding: 24px 0; }
 
+/* ---- AIの提案（仕様書 §14.5）：色と「AI」のラベルの両方で、人の指摘と見分ける ---- */
+.ai-tag {
+  display: inline-block; padding: 0 5px; border-radius: 3px; background: var(--ai); color: #fff;
+  font-size: 10px; font-weight: 700; line-height: 16px; letter-spacing: .05em;
+}
+#ai-box { margin-top: 16px; border: 1px solid var(--ai); border-radius: 5px; background: var(--ai-bg); }
+#ai-box > summary { padding: 8px 10px; cursor: pointer; font-size: 12px; font-weight: 700; color: var(--ai); display: flex; gap: 6px; align-items: center; }
+#ai-box .ai-note { margin: 0 10px 8px; font-size: 11px; color: var(--gray); }
+#ai-list { padding: 0 8px 8px; }
+.cmt.ai { border-left-color: var(--ai); border-style: dashed; border-left-style: solid; }
+.cmt.ai .meta { justify-content: flex-start; gap: 6px; align-items: center; }
+.cmt.ai .vp { font-size: 10px; padding: 1px 5px; border-radius: 3px; background: #E6E0F5; color: var(--ai); }
+.cmt.ai .meta .id { margin-left: auto; }
+.cmt.ai .related { margin-top: 6px; font-size: 11px; color: var(--gray); }
+.cmt.ai .related li { margin-left: 14px; }
+.cmt.ai .rel-doc { color: var(--navy); }
+.cmt.ai.adopted { border-left-color: var(--applied); }
+.cmt.ai.rejected { border-left-color: var(--wont); opacity: .7; }
+.cmt.ai .ai-state { margin-top: 8px; font-size: 12px; color: var(--gray); }
+.cmt.ai .ai-form { margin-top: 8px; }
+.cmt.ai .ai-form-l { font-size: 11px; color: var(--ai); margin-bottom: 4px; }
+#ai-tabs { margin: 0 8px 8px; }
+#ai-tabs button b { font-weight: 400; }
+button.link { border: 0; background: none; padding: 0 2px; color: var(--navy); text-decoration: underline; cursor: pointer; font: inherit; }
+/* 採用した指摘（人の一覧の中）。AIから来たことと、直したかを出す */
+.ai-from { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 6px; font-size: 11px; color: var(--ai); }
+.ai-from button.link { margin-left: auto; font-size: 11px; }
+.ai-orig { margin: 6px 0; padding: 6px 8px; border: 1px dashed var(--ai); border-radius: 4px; background: var(--ai-bg); font-size: 12px; }
+.reply-by { display: inline-block; margin-right: 6px; padding: 0 5px; border-radius: 3px; background: var(--ai); color: #fff; font-size: 10px; font-weight: 700; }
+/* 未判断の提案の引用（人の指摘の黄色とは別） */
+mark.qa { background: none; color: inherit; border-bottom: 2px dotted var(--ai); }
+/* ツリーの「AI n」（未判断の提案） */
+.n-ai { flex: none; margin-left: 4px; padding: 0 4px; border: 1px solid var(--ai); border-radius: 3px; color: var(--ai); font-size: 10px; line-height: 14px; }
+.ai-hide { display: flex; gap: 4px; align-items: center; margin: 6px 0 2px; font-size: 11px; color: var(--gray); cursor: pointer; }
+body.ai-hidden .blk-ai { display: none !important; }
+
+/* ---- 開いたフォルダ全体（仕様書 §13） ---- */
+.nav-root-row { border-bottom: 1px dashed var(--line); margin-bottom: 2px; font-weight: 700; }
+.nav-root-row small { font-weight: 400; color: var(--gray); margin-left: 2px; }
+.folder-file .folder-count { margin: 6px 0 0; font-size: 13px; }
+
+/* ---- AIの下見（仕様書 §14.1） ---- */
+#ai-run {
+  width: 100%; margin: 0 0 8px; padding: 6px 0; border: 1px dashed var(--ai); border-radius: 5px;
+  background: var(--ai-bg); color: var(--ai); font: inherit; font-size: 12px; font-weight: 700; cursor: pointer;
+}
+#ai-run:hover:not(:disabled) { background: #EAE4F8; }
+#ai-run:disabled { opacity: .5; cursor: default; }
+#ai-run .ai-tag { margin-right: 2px; }
+#run-bar {
+  display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 10px; padding: 8px 10px;
+  border-radius: 5px; background: var(--ai); color: #fff; font-size: 12px;
+}
+#run-bar[hidden] { display: none; }
+#run-bar .dot { width: 8px; height: 8px; border-radius: 50%; background: #fff; animation: run-blink 1.2s ease-in-out infinite; }
+#run-bar .msg { flex: 1; min-width: 0; }
+#run-bar button { padding: 2px 10px; border: 1px solid rgba(255,255,255,.7); border-radius: 4px; background: none; color: #fff; font: inherit; font-size: 11px; cursor: pointer; }
+@keyframes run-blink { 50% { opacity: .25; } }
+.cmt.ai .acts button:disabled { opacity: .45; cursor: default; }
+#ai-dlg { position: fixed; inset: 0; z-index: 70; display: flex; align-items: center; justify-content: center; background: rgba(20,24,40,.35); }
+#ai-dlg[hidden] { display: none; }
+#ai-dlg .dlg {
+  width: min(440px, calc(100vw - 32px)); max-height: calc(100vh - 48px); overflow: auto; padding: 16px 18px;
+  border-radius: 8px; background: #fff; box-shadow: 0 12px 32px rgba(0,0,0,.3); font-size: 13px;
+}
+#ai-dlg h3 { margin: 0 0 6px; font-size: 15px; color: var(--navy); }
+#ai-dlg .dlg-note { margin: 4px 0 8px; color: var(--gray); font-size: 11px; }
+#ai-dlg .dlg-sec { margin: 12px 0 4px; font-weight: 700; font-size: 12px; color: var(--navy); }
+#ai-dlg .dlg-sec span { font-weight: 400; color: var(--gray); font-size: 11px; }
+#ai-dlg label { display: block; margin: 3px 0; }
+#ai-dlg label.off { color: #aaa; }
+#ai-dlg label small { color: var(--gray); }
+#ai-dlg textarea { width: 100%; box-sizing: border-box; font: inherit; font-size: 12px; }
+#ai-dlg .edit-acts { display: flex; justify-content: flex-end; gap: 6px; margin-top: 10px; }
+#ai-dlg button { padding: 5px 14px; border: 1px solid var(--line); border-radius: 4px; background: #fff; font: inherit; font-size: 12px; cursor: pointer; }
+#ai-dlg button.primary { background: var(--ai); border-color: var(--ai); color: #fff; }
+.toast.ok { background: #2f6b3a; }
+.toast.ai { background: var(--ai); }
+
+/* ---- 右パネルの「指摘」「要約」（仕様書 §14.6） ---- */
+.side-tabs { display: flex; gap: 4px; margin-bottom: 10px; border-bottom: 2px solid var(--line); }
+.side-tabs button {
+  flex: 1; padding: 6px 0; border: 0; border-bottom: 3px solid transparent; margin-bottom: -2px;
+  background: none; color: var(--gray); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer;
+}
+.side-tabs button.on { color: var(--navy); border-bottom-color: var(--navy); }
+.side-tabs .ai-tag { vertical-align: 1px; }
+#pane-sum .sum-meta { display: flex; gap: 6px; align-items: center; margin-bottom: 8px; font-size: 11px; color: var(--ai); }
+#pane-sum .sum-body { padding: 10px 12px; border: 1px solid var(--ai); border-radius: 5px; background: var(--ai-bg); font-size: 13px; line-height: 1.7; }
+#pane-sum .sum-body > :first-child { margin-top: 0; }
+#pane-sum .sum-body > :last-child { margin-bottom: 0; }
+#pane-sum .sum-body h1, #pane-sum .sum-body h2, #pane-sum .sum-body h3 { font-size: 13px; color: var(--navy); margin: 10px 0 4px; }
+#pane-sum .sum-body ul, #pane-sum .sum-body ol { padding-left: 18px; margin: 4px 0; }
+#pane-sum .sum-acts { margin-top: 8px; text-align: right; }
+#pane-sum button { padding: 4px 12px; border: 1px solid var(--line); border-radius: 4px; background: #fff; font: inherit; font-size: 12px; cursor: pointer; }
+#pane-sum button.primary { background: var(--navy); color: #fff; border-color: var(--navy); }
+#pane-sum .sum-stale {
+  display: flex; flex-direction: column; gap: 6px; align-items: flex-start; margin-bottom: 10px; padding: 8px 10px;
+  border-left: 4px solid var(--amber); background: #FFF6E5; font-size: 12px;
+}
+#pane-sum .sum-none { text-align: center; padding: 24px 8px; font-size: 13px; }
+#pane-sum .sum-hint { color: var(--gray); font-size: 11px; }
+
 /* ---- パネル開閉のつまみ（画面の左右端。開いていればパネルの内側の辺に吸着する） ---- */
 .pane-handle {
   position: fixed; top: 50%; transform: translateY(-50%); z-index: 18;
@@ -416,11 +526,11 @@ body.resizing { cursor: col-resize; user-select: none; }
   @page { margin: 15mm 14mm; }
   body { background: #fff; }
   .bar, #nav, #side, #nav-resizer, .pane-handle, #sel-btn, #composer, #lb,
-  .blk-add, .blk-badge, .mmd-acts { display: none !important; }
+  .blk-add, .blk-badge, .blk-ai, .mmd-acts { display: none !important; }
   main { display: block; }
   #doc { max-width: none; margin: 0; padding: 0; }
   .blk, .blk:hover, .blk.has-open, .blk.has-applied, .blk.sel { background: none; border-left-color: transparent; }
-  mark.q { background: none; border-bottom: 0; padding: 0; }
+  mark.q, mark.qa { background: none; border-bottom: 0; padding: 0; }
   #doc pre, #doc code, #doc thead th, #doc tbody tr { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   #doc pre { white-space: pre-wrap; overflow: visible; }
   .tbl, .mmd-view { overflow: visible; }

@@ -88,6 +88,13 @@ button.primary:hover { background: var(--navy-2); }
 .tab.on { background: var(--navy-2); color: #fff; box-shadow: inset 0 -3px var(--amber); }
 .tab.dragging { opacity: .7; }
 .tab .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Claude Code の印（仕様書 §14.1）。動いている間は紫の点が明滅し、終わったら「済」 */
+.tab .run { display: none; }
+.tab .run.on { display: inline-block; width: 8px; height: 8px; flex: none; border-radius: 50%; background: #B9A5F0; animation: run-blink 1.2s ease-in-out infinite; }
+.tab .run.done { display: inline-block; flex: none; padding: 0 5px; border-radius: 8px; background: #6B4FBB; color: #fff; font-size: 10px; line-height: 16px; }
+.tab .run.done.failed, .tab .run.done.empty { background: #8a2b28; }
+.tab .run.done.cancelled { background: #77736a; }
+@keyframes run-blink { 50% { opacity: .25; } }
 .tab .ico { width: 12px; height: 12px; flex: none; border-radius: 2px; background: currentColor; opacity: .55;
   -webkit-mask: var(--ico) center / contain no-repeat; mask: var(--ico) center / contain no-repeat; }
 .tab[data-kind="dir"] .ico { --ico: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M1 3h5l2 2h7v9H1z"/></svg>'); }

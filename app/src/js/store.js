@@ -10,6 +10,14 @@ marked.setOptions({ mangle: false, headerIds: false });
 
 const { invoke } = window.__TAURI__.core;
 
+/** 既定の観点の一覧（core/viewpoints.md。アプリに同梱） */
+let defaultVp = null;
+const defaultViewpoints = () =>
+  (defaultVp ??= fetch(new URL('../core/viewpoints.md', import.meta.url)).then((r) => (r.ok ? r.text() : '')));
+/** Claude Code の場所。起動中に入れられることもあるので、見つからなければ毎回探す */
+let claudeAt = null;
+const findClaude = async () => (claudeAt ??= await invoke('find_claude'));
+
 export class TabStore extends ReviewStore {
   /** @param {{tab:string, root:string, kind:'dir'|'file', doc:string|null}} t open_target の戻り値 */
   constructor(t) {
@@ -17,6 +25,7 @@ export class TabStore extends ReviewStore {
     super({
       root: t.root,
       firstDoc: t.doc,
+      single: t.kind === 'file',
       marked,
       mediaUrl: (rel) => `http://mdr.localhost/${tab}/${encodePath(rel)}`,
       mermaid: '/vendor/mermaid/mermaid.esm.min.mjs',
@@ -27,8 +36,16 @@ export class TabStore extends ReviewStore {
         readComments: (rels) => (rels.length ? invoke('read_comments_many', { tab, rels }) : []),
         writeComments: (rel, text, expect) => invoke('write_comments', { tab, rel, text, expect }),
         statDocs: (rels) => invoke('stat_docs', { tab, rels }),
+        readAi: (rel) => invoke('read_ai', { tab, rel }),
+        readAiMany: (rels) => (rels.length ? invoke('read_ai_many', { tab, rels }) : []),
+        writeAi: (rel, text, expect) => invoke('write_ai', { tab, rel, text, expect }),
         openFile: (rel) => invoke('open_file', { tab, rel }),
         revealFile: (rel) => invoke('reveal_file', { tab, rel }),
+        readViewpoints: () => invoke('read_viewpoints', { tab }),
+        defaultViewpoints,
+        findClaude,
+        runClaude: (prompt, deny) => invoke('run_claude', { tab, prompt, deny }),
+        cancelClaude: () => invoke('cancel_claude', { tab }),
       },
     });
     this.tab = tab;

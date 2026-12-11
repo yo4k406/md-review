@@ -1,6 +1,6 @@
 [package]
 name = "md-review"
-version = "1.0.1"
+version = "1.1.0"
 description = "マークダウンを開いて段落ごとに指摘を書き込むレビューアプリ"
 edition = "2021"
 

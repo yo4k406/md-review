@@ -127,6 +127,7 @@ export function renderBody(blocks, rel, { marked, known, mediaUrl, docUrl }) {
   <div class="blk-body">${rewriteAnchors(html, rel, known, ids, { mediaUrl, docUrl })}</div>
   <button class="blk-add" title="この段落に指摘を書く">＋</button>
   <span class="blk-badge" hidden></span>
+  <span class="blk-ai" hidden title="AIの提案があります（押すと右の一覧へ）">AI</span>
 </section>`)
     .join('\n');
 }
@@ -138,6 +139,7 @@ export function renderText(blocks) {
   <div class="blk-body"><pre class="txt">${esc(b.raw)}</pre></div>
   <button class="blk-add" title="この段落に指摘を書く">＋</button>
   <span class="blk-badge" hidden></span>
+  <span class="blk-ai" hidden title="AIの提案があります（押すと右の一覧へ）">AI</span>
 </section>`)
     .join('\n');
 }
@@ -152,6 +154,24 @@ export function renderExternal(rel, icon) {
   <div class="ext-path">${esc(rel)}</div>
   <button type="button" id="ext-open">既定のアプリで開く</button>
   <p class="ext-note">このファイルは既定のアプリで見てください。指摘は右の「＋ このファイル全体に指摘」から書けます。</p>
+</div>`;
+}
+
+/**
+ * 開いたフォルダ全体（仕様書 §13）。本文の代わりに、フォルダの名前と中のファイルの数を出す
+ * @param {string} root フォルダの絶対パス
+ * @param {Record<string, number>} counts 種類ごとのファイルの数（md・text・image・external）
+ */
+export function renderFolder(root, counts) {
+  const name = root.split(/[\\/]/).filter(Boolean).pop() || root;
+  const label = { md: 'MD', text: 'テキスト', image: '画像', external: 'Office など' };
+  const parts = Object.keys(label).filter((k) => counts[k]).map((k) => `${label[k]} ${counts[k]}`);
+  return `<div class="ext-file folder-file">
+  <span class="ico ico-dir ext-icon"></span>
+  <div class="ext-name">${esc(name)}</div>
+  <div class="ext-path">${esc(root)}</div>
+  <p class="folder-count">${parts.length ? `中のファイル：${parts.join('・')}` : '中に開けるファイルがありません'}</p>
+  <p class="ext-note">このフォルダ全体への指摘です。資料の揃え方や足りない資料など、特定のファイルに付けられないことを、右の「＋ このフォルダ全体に指摘」から書きます。</p>
 </div>`;
 }
 

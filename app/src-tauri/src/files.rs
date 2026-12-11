@@ -82,18 +82,40 @@ pub fn is_openable(name: &str) -> bool {
 }
 
 /// 指摘ファイルの名前。MD は拡張子を外し（以前からの形）、それ以外は残す。a.md → a.comments.json ／ a.txt → a.txt.comments.json
+/// 開いたフォルダ全体（仕様書 §13）を置き換える、root にある見えないファイルの名前。
+/// これの指摘ファイルが .review/.folder.comments.json、AI の提案が .review/.folder.ai.json になる
+pub const FOLDER_MD: &str = ".folder.md";
+
 pub fn comments_name(name: &str) -> String {
-    let stem = if is_md(name) { &name[..name.len() - 3] } else { name };
-    format!("{stem}.comments.json")
+    format!("{}.comments.json", stem_of(name))
 }
 
 /// 指摘ファイルの名前から元のファイル名に戻す。a.txt.comments.json → a.txt ／ a.comments.json → a.md
 pub fn source_of_comments(json_name: &str) -> Option<String> {
-    let stem = json_name.strip_suffix(".comments.json")?;
-    Some(match kind_of(stem) {
+    Some(source_of_stem(json_name.strip_suffix(".comments.json")?))
+}
+
+/// AI の提案ファイルの名前。指摘ファイルと同じ決め方。a.md → a.ai.json ／ a.txt → a.txt.ai.json
+pub fn ai_name(name: &str) -> String {
+    format!("{}.ai.json", stem_of(name))
+}
+
+/// AI の提案ファイルの名前から元のファイル名に戻す。a.txt.ai.json → a.txt ／ a.ai.json → a.md
+pub fn source_of_ai(json_name: &str) -> Option<String> {
+    Some(source_of_stem(json_name.strip_suffix(".ai.json")?))
+}
+
+/// .review に置くファイルの名前の頭。MD は拡張子を外し、それ以外は残す
+fn stem_of(name: &str) -> &str {
+    if is_md(name) { &name[..name.len() - 3] } else { name }
+}
+
+/// 名前の頭から元のファイル名に戻す。表にある拡張子（MD 以外）ならそのまま、そうでなければ .md を付ける
+fn source_of_stem(stem: &str) -> String {
+    match kind_of(stem) {
         Some(FileKind::Text | FileKind::Image | FileKind::External) => stem.to_string(),
         _ => format!("{stem}.md"),
-    })
+    }
 }
 
 /// テキストファイルの中身を文字列にする。UTF-8 として読めなければ Shift_JIS として読む（社内の古い .txt / .log 向け）。
@@ -218,6 +240,12 @@ pub fn json_path_for(md_abs: &Path) -> PathBuf {
     json_in(md_abs, REVIEW_DIR)
 }
 
+/// ファイルに対応する AI の提案ファイル: <フォルダ>/.review/<ai_name>（以前の review/ は見ない）
+pub fn ai_path_for(md_abs: &Path) -> PathBuf {
+    let name = md_abs.file_name().unwrap_or_default().to_string_lossy();
+    md_abs.parent().unwrap_or(Path::new("")).join(REVIEW_DIR).join(ai_name(&name))
+}
+
 /// いま読むべき指摘ファイル。.review に無く、以前の review にだけあればそちらを返す
 pub fn json_current(md_abs: &Path) -> PathBuf {
     let new = json_path_for(md_abs);
@@ -329,6 +357,21 @@ mod tests {
         assert_eq!(source_of_comments("a.txt.comments.json").as_deref(), Some("a.txt"));
         assert_eq!(source_of_comments("v1.2.comments.json").as_deref(), Some("v1.2.md"));
         assert_eq!(source_of_comments("表.xlsx.comments.json").as_deref(), Some("表.xlsx"));
+        assert_eq!(source_of_comments("a.ai.json"), None);
+    }
+
+    #[test]
+    fn ai_names() {
+        assert_eq!(ai_name("a.md"), "a.ai.json");
+        assert_eq!(ai_name("a.txt"), "a.txt.ai.json");
+        assert_eq!(ai_name("表.xlsx"), "表.xlsx.ai.json");
+        assert_eq!(source_of_ai("a.ai.json").as_deref(), Some("a.md"));
+        assert_eq!(source_of_ai("a.txt.ai.json").as_deref(), Some("a.txt"));
+        assert_eq!(source_of_ai("v1.2.ai.json").as_deref(), Some("v1.2.md"));
+        assert_eq!(source_of_ai("表.xlsx.ai.json").as_deref(), Some("表.xlsx"));
+        assert_eq!(source_of_ai("a.comments.json"), None);
+        let md = Path::new("docs").join("a.md");
+        assert_eq!(ai_path_for(&md), Path::new("docs").join(".review").join("a.ai.json"));
     }
 
     #[test]
