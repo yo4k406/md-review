@@ -466,8 +466,14 @@ body.ai-hidden .blk-ai { display: none !important; }
   position: fixed; top: 41px; bottom: 0; z-index: 17; width: 7px;
   left: calc(var(--navw) - 3px); cursor: col-resize; background: transparent;
 }
-#nav-resizer:hover, body.resizing #nav-resizer { background: rgba(30,39,97,.18); }
-body.nav-hidden #nav-resizer { display: none; }
+#side-resizer {
+  position: fixed; top: 41px; bottom: 0; z-index: 17; width: 7px;
+  right: calc(var(--sidew) - 4px); cursor: col-resize; background: transparent;
+}
+#nav-resizer:hover, body.resizing #nav-resizer,
+#side-resizer:hover, body.resizing-side #side-resizer { background: rgba(30,39,97,.18); }
+body.nav-hidden #nav-resizer, body.side-hidden #side-resizer { display: none; }
+body.resizing-side { cursor: col-resize; user-select: none; }
 body.resizing { cursor: col-resize; user-select: none; }
 #handle-nav { left: var(--navcol, var(--navw)); border-radius: 0 7px 7px 0; }
 #handle-side { right: var(--sidecol, var(--sidew)); border-radius: 7px 0 0 7px; }
@@ -525,7 +531,7 @@ body.resizing { cursor: col-resize; user-select: none; }
 @media print {
   @page { margin: 15mm 14mm; }
   body { background: #fff; }
-  .bar, #nav, #side, #nav-resizer, .pane-handle, #sel-btn, #composer, #lb,
+  .bar, #nav, #side, #nav-resizer, #side-resizer, .pane-handle, #sel-btn, #composer, #lb,
   .blk-add, .blk-badge, .blk-ai, .mmd-acts { display: none !important; }
   main { display: block; }
   #doc { max-width: none; margin: 0; padding: 0; }

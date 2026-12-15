@@ -41,7 +41,8 @@ pub fn find() -> Option<PathBuf> {
 
 /// 起動の引数（依頼文は含めない。標準入力で渡す）
 /// model: sonnet・opus など。None なら Claude Code の設定（ユーザー設定のモデルと思考の量）に従う
-pub fn args(deny: &[String], model: Option<&str>) -> Vec<String> {
+/// office: Office ファイルの要約。中身を取り出すために、Bash を python・powershell などに限って許す（それ以外は今までどおり Bash なし）
+pub fn args(deny: &[String], model: Option<&str>, office: bool) -> Vec<String> {
     let mut a: Vec<String> = [
         "-p",
         "--output-format",
@@ -63,6 +64,13 @@ pub fn args(deny: &[String], model: Option<&str>) -> Vec<String> {
     .iter()
     .map(|s| s.to_string())
     .collect();
+    if office {
+        let i = a.iter().position(|x| x == "--tools").unwrap() + 1;
+        a[i].push_str(",Bash");
+        // 許すのは中身を取り出すコマンドだけ。ほかの Bash（書き込み・削除など）は dontAsk で断られる（確かめた）。
+        // スクリプトの中での書き込みは止められないので、終わったあとで元のファイルの更新時刻を確かめる（review-store.js）
+        a.extend(["Bash(python *)", "Bash(py *)", "Bash(uv run *)", "Bash(powershell *)"].iter().map(|s| s.to_string()));
+    }
     // 指定しないとユーザー設定のモデル・思考の量を引き継ぎ、古いモデルや high では1回の下見に数分かかる（§14.1）
     if let Some(m) = model.filter(|m| matches!(*m, "sonnet" | "opus")) {
         a.extend(["--model".into(), m.into(), "--effort".into(), "medium".into()]);
@@ -103,10 +111,10 @@ fn tail(s: &str, n: usize) -> String {
 
 impl Runs {
     /// root で Claude Code を起動し、終わるまで待つ（呼ぶ側は別のスレッドで呼ぶ）
-    pub fn run(&self, tab: &str, root: &Path, prompt: &str, deny: &[String], model: Option<&str>) -> Result<RunResult, String> {
+    pub fn run(&self, tab: &str, root: &Path, prompt: &str, deny: &[String], model: Option<&str>, office: bool) -> Result<RunResult, String> {
         let exe = find().ok_or("Claude Code が見つかりません")?;
         let mut c = Command::new(&exe);
-        c.args(args(deny, model))
+        c.args(args(deny, model, office))
             .current_dir(root)
             .env_remove("CLAUDECODE") // Claude Code の中から起動されたアプリでも、入れ子とみなされないように
             .env_remove("CLAUDE_CODE_ENTRYPOINT")
@@ -193,7 +201,7 @@ mod tests {
 
     #[test]
     fn args_limit_tools_and_writes() {
-        let a = args(&["Edit(**/*.md)".into(), "Edit(**/*.comments.json)".into()], None);
+        let a = args(&["Edit(**/*.md)".into(), "Edit(**/*.comments.json)".into()], None, false);
         let at = |s: &str| a.iter().position(|x| x == s).unwrap();
         assert_eq!(a[at("--permission-mode") + 1], "dontAsk");
         assert!(!a[at("--tools") + 1].contains("Bash"));
@@ -201,17 +209,35 @@ mod tests {
         assert!(at("--allowedTools") < at("Edit(**/.review/*.ai.json)"));
         assert!(at("--disallowedTools") < at("Edit(**/*.md)"));
         assert!(!a.iter().any(|x| x.contains("Write(")), "Write(...) の許可は効かないので使わない");
-        assert!(!args(&[], None).contains(&"--disallowedTools".to_string()));
+        assert!(!args(&[], None, false).contains(&"--disallowedTools".to_string()));
+        assert!(!a.iter().any(|x| x.starts_with("Bash")), "Office の要約のほかは Bash を出さない");
         assert!(!a.contains(&"--model".to_string()), "指定しなければ Claude Code の設定に従う");
     }
 
     #[test]
     fn args_model_and_effort() {
-        let a = args(&[], Some("sonnet"));
+        let a = args(&[], Some("sonnet"), false);
         let at = |s: &str| a.iter().position(|x| x == s).unwrap();
         assert_eq!(a[at("--model") + 1], "sonnet");
         assert_eq!(a[at("--effort") + 1], "medium");
-        assert!(!args(&[], Some("bogus")).contains(&"--model".to_string()), "知らない名前は渡さない");
+        assert!(!args(&[], Some("bogus"), false).contains(&"--model".to_string()), "知らない名前は渡さない");
+    }
+
+    #[test]
+    fn args_office_allows_extract_commands_only() {
+        let deny = vec!["Edit(**/*.md)".to_string()];
+        let a = args(&deny, None, true);
+        let at = |s: &str| a.iter().position(|x| x == s).unwrap();
+        assert!(a[at("--tools") + 1].ends_with(",Bash"));
+        assert!(at("--allowedTools") < at("Bash(python *)") && at("Bash(python *)") < at("--disallowedTools"));
+        assert!(a.contains(&"Bash(powershell *)".to_string()));
+        assert!(!a.contains(&"Bash".to_string()), "Bash 全体は許さない");
+        // Office でないときは今までと同じ引数
+        let mut plain = args(&deny, None, true);
+        plain.retain(|x| !x.starts_with("Bash("));
+        let i = plain.iter().position(|x| x == "--tools").unwrap() + 1;
+        plain[i] = plain[i].trim_end_matches(",Bash").to_string();
+        assert_eq!(plain, args(&deny, None, false));
     }
 
     #[test]

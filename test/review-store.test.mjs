@@ -488,6 +488,61 @@ test('review-store: 正常に終わっても ai.json が書かれていなけれ
   assert.ok(r.ai.summary);
 });
 
+test('review-store: Office の要約だけ Bash を使わせ、元のファイルが変わったら知らせる。MD の要約と下見は今までどおり', async () => {
+  const f = fakeFs({ 'a.md': MD, 'b.docx': '', 'c.pdf': '', 'd.png': '' });
+  f.io.findClaude = async () => 'claude.exe';
+  const calls = [];
+  let touch = null;
+  f.io.runClaude = async (...args) => {
+    calls.push(args);
+    if (touch) f.writeMd(touch, '');
+    f.writeAi(args[0].match(/md-review で R[\\/](\S+) を/)[1], { summary: { body: '- 要約', created: new Date().toISOString() } });
+    return { ok: true };
+  };
+  const s = make(f);
+  const wait = () => new Promise((res) => setTimeout(res, 20));
+  const sumOf = async (rel) => (await api(s, '/api/state?doc=' + rel))[1].ai.summaryable;
+  assert.equal(await sumOf('b.docx'), true);
+  assert.equal(await sumOf('c.pdf'), true);
+  assert.equal(await sumOf('d.png'), false);
+  assert.equal((await api(s, '/api/ai/run?doc=d.png', 'POST', JSON.stringify({ kind: 'summary' })))[0], 400);
+
+  // MD の要約: 引数は今までどおり2つ（Bash なし）。依頼文に Bash の行は無い
+  await api(s, '/api/ai/run' + q, 'POST', JSON.stringify({ kind: 'summary' }));
+  await wait();
+  assert.equal(calls[0].length, 2);
+  assert.doesNotMatch(calls[0][0], /Bash/);
+
+  // PDF の要約: Read で読めるので Bash なし
+  await api(s, '/api/ai/run?doc=c.pdf', 'POST', JSON.stringify({ kind: 'summary' }));
+  await wait();
+  assert.equal(calls[1].length, 2);
+
+  // Office の要約: Bash を使う。元のファイルが変わらなければ srcChanged は無い
+  await api(s, '/api/ai/run?doc=b.docx', 'POST', JSON.stringify({ kind: 'summary' }));
+  await wait();
+  assert.deepEqual(calls[2][2], { office: true });
+  assert.match(calls[2][0], /Bash（python か powershell）で中身の文字を取り出して読む/);
+  let [, r] = await api(s, '/api/state?doc=b.docx');
+  assert.equal(r.run.state, 'done');
+  assert.equal(r.run.office, true);
+  assert.ok(!r.run.srcChanged);
+  assert.ok(r.ai.summary);
+
+  // 要約の途中で元のファイルが変わったら srcChanged
+  touch = 'b.docx';
+  await api(s, '/api/ai/run?doc=b.docx', 'POST', JSON.stringify({ kind: 'summary' }));
+  await wait();
+  [, r] = await api(s, '/api/state?doc=b.docx');
+  assert.equal(r.run.srcChanged, true);
+
+  // 下見は Office でも Bash なし（今までどおり）
+  touch = null;
+  await api(s, '/api/ai/run' + q, 'POST', JSON.stringify({ kind: 'review', viewpoints: [] }));
+  await wait();
+  assert.equal(calls.at(-1).length, 2);
+});
+
 test('review-store: 開いたフォルダ全体への指摘（空の名前）。件数・採用・1ファイルのときは無い', async () => {
   const f = fakeFs({ 'a.md': MD });
   // フォルダ全体には本文が無い。statDocs は「消えた」とみなされない値を返す（Rust・ブラウザ版と同じ）

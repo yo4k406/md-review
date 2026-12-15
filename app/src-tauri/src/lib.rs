@@ -186,9 +186,9 @@ fn find_claude() -> Option<String> {
 
 /// タブの root で Claude Code を起動し、終わるまで待つ（async: 待つ間も画面は動く）
 #[tauri::command(async)]
-fn run_claude(state: State<AppState>, runs: State<claude::Runs>, tab: String, prompt: String, deny: Vec<String>, model: Option<String>) -> Result<claude::RunResult, String> {
+fn run_claude(state: State<AppState>, runs: State<claude::Runs>, tab: String, prompt: String, deny: Vec<String>, model: Option<String>, office: Option<bool>) -> Result<claude::RunResult, String> {
     let (root, _, _) = state.target(&tab)?;
-    runs.run(&tab, &root, &prompt, &deny, model.as_deref())
+    runs.run(&tab, &root, &prompt, &deny, model.as_deref(), office.unwrap_or(false))
 }
 
 #[tauri::command]

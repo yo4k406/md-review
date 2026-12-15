@@ -31,6 +31,22 @@ export const hasText = (name) => {
   return k === 'md' || k === 'text';
 };
 
+/**
+ * 要約できるか、どう読むか（仕様書 §14.3）。
+ *   text   … MD とテキスト（今までどおり）
+ *   read   … PDF・CSV（Claude Code の Read でそのまま読める）
+ *   office … Word・Excel・PowerPoint の新しい形式（Read では読めない。要約のときだけ Bash で中身を取り出させる）
+ *   null   … 要約できない（画像、古い Office、drawio など）
+ */
+export const SUMMARY_READ = ['pdf', 'csv'];
+export const SUMMARY_OFFICE = ['docx', 'xlsx', 'xlsm', 'pptx'];
+export function summaryKind(name) {
+  if (hasText(name)) return 'text';
+  const m = String(name).match(/\.([^./\\]+)$/);
+  const ext = m ? m[1].toLowerCase() : '';
+  return SUMMARY_READ.includes(ext) ? 'read' : SUMMARY_OFFICE.includes(ext) ? 'office' : null;
+}
+
 /** 既定のアプリで開いてよいもの（画像は拡大の代わりに外で開くことがある） */
 export const isOpenable = (name) => {
   const k = kindOf(name);

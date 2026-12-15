@@ -405,7 +405,7 @@
     if (IS_FOLDER) {
       html = '<p class="empty">フォルダの要約は作りません（ファイルごとだけ）</p>';
     } else if (ai.summaryable === false) {
-      html = '<p class="empty">このファイルは要約できません（MD とテキストだけ）</p>';
+      html = '<p class="empty">このファイルは要約できません（MD・テキスト・PDF・CSV・Word・Excel・PowerPoint だけ）</p>';
     } else if (!s) {
       html = `<div class="sum-none"><p>まだ要約がありません。</p>
         <p class="sum-hint">Claude Code が資料を読んで、目的・結論・決まっていないことを短くまとめます。</p>
@@ -503,6 +503,7 @@
     if (run.state === 'empty') return toast(`${runWhat(run)}の結果が書かれませんでした。${run.out ? `Claude Code の出力：${run.out}` : ''}`);
     if (run.kind === 'summary') {
       showPane('sum');
+      if (run.srcChanged) return toast(`要約ができました。ただし、要約の途中で ${run.doc.split('/').pop()} が変わりました。中身を確かめてください`);
       return toast('要約ができました', 'ai');
     }
     const c = run.counts;
@@ -1050,6 +1051,36 @@
   });
   $('#nav-resizer').addEventListener('dblclick', () => {
     localStorage.setItem('mdreview.navW', String(applyNavW(NAVW)));
+  });
+
+  /* ---------- 右パネル（指摘・要約）の幅（左端をドラッグ） ----------
+   * --sidew を書き換えるだけで、グリッドの列も開閉つまみの位置も追従する */
+  const SIDEW = 340;
+  const clampSide = (px) => Math.max(260, Math.min(px, Math.min(720, Math.round(innerWidth * 0.6))));
+  function applySideW(px) {
+    const w = clampSide(px);
+    document.documentElement.style.setProperty('--sidew', w + 'px');
+    return w;
+  }
+  const savedSide = Number(localStorage.getItem('mdreview.sideW'));
+  if (savedSide) applySideW(savedSide);
+
+  $('#side-resizer').addEventListener('mousedown', (e) => {
+    e.preventDefault();
+    document.body.classList.add('resizing-side');
+    let w = null;
+    const move = (ev) => { w = applySideW(innerWidth - ev.clientX); };
+    const up = () => {
+      document.body.classList.remove('resizing-side');
+      removeEventListener('mousemove', move);
+      removeEventListener('mouseup', up);
+      if (w) localStorage.setItem('mdreview.sideW', String(w));
+    };
+    addEventListener('mousemove', move);
+    addEventListener('mouseup', up);
+  });
+  $('#side-resizer').addEventListener('dblclick', () => {
+    localStorage.setItem('mdreview.sideW', String(applySideW(SIDEW)));
   });
 
   /* ---------- ツリーの高さ（見出し欄との境目をドラッグ） ----------

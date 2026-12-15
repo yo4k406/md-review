@@ -45,7 +45,7 @@ export class TabStore extends ReviewStore {
         readViewpoints: () => invoke('read_viewpoints', { tab }),
         defaultViewpoints,
         findClaude,
-        runClaude: (prompt, deny) => invoke('run_claude', { tab, prompt, deny, model: settings.aiModel() }),
+        runClaude: (prompt, deny, opts = {}) => invoke('run_claude', { tab, prompt, deny, model: settings.aiModel(), office: !!opts.office }),
         cancelClaude: () => invoke('cancel_claude', { tab }),
       },
     });

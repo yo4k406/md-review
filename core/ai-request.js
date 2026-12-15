@@ -46,6 +46,7 @@ export function parseViewpoints(md) {
  * @param {'file'|'folder'} [o.scope] 下見の範囲
  * @param {{name:string, body:string}[]} [o.viewpoints] 選んだ観点
  * @param {string} [o.extra] ほかに見てほしいこと（自由記入）
+ * @param {boolean} [o.office] Office ファイルの要約（アプリから起動するときだけ Bash を使わせる）
  * @param {string} [o.now] アプリから起動するときの今の時刻（ISO）。起動した Claude は Bash を使えず時刻を調べられないため。コピーのときは付けない
  */
 export function buildRequest(o) {
@@ -68,6 +69,7 @@ export function buildRequest(o) {
     lines.push('', `今の時刻は ${o.now}（created にはこれを使う）。`);
     lines.push('Markdown 本体と comments.json には書かない。書いてよいのは .review/ の *.ai.json だけ。');
     lines.push('画面のない起動なので、質問はしない。分からないところは仮定して進め、仮定したことを最後に短く書く。');
+    if (o.office) lines.push('Office ファイルなので、今回は Bash が使える（python・py・uv run・powershell で始まるコマンドだけ）。Bash（python か powershell）で中身の文字を取り出して読む。取り出すだけで、ファイルは作らない・書き換えない（元のファイルも一時ファイルも）。');
   }
   return lines.join('\n');
 }

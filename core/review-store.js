@@ -28,7 +28,7 @@
 import { splitBlocks, splitTextBlocks, relink } from './blocks.js';
 import { sha1 } from './sha1.js';
 import { renderBody, renderText, renderImage, renderExternal, renderOther, renderFolder, esc } from './render.js';
-import { kindOf, isReviewable, isOpenable, hasText } from './kinds.js';
+import { kindOf, isReviewable, isOpenable, hasText, summaryKind } from './kinds.js';
 import { parseViewpoints, buildRequest, denyRules, FIXED_VIEWPOINT } from './ai-request.js';
 
 /** 次の指摘 ID（c-001 形式）。既存の最大の番号 + 1 */
@@ -381,7 +381,8 @@ export class ReviewStore {
    */
   async #startRun(rel, data) {
     const kind = data.kind === 'summary' ? 'summary' : 'review';
-    if (kind === 'summary' && !hasText(rel)) return [400, { error: 'このファイルは要約できません（MD とテキストだけ）' }];
+    if (kind === 'summary' && !summaryKind(rel)) return [400, { error: 'このファイルは要約できません' }];
+    const office = kind === 'summary' && summaryKind(rel) === 'office'; // Office の要約だけ Bash を使わせる（§14.1）
     const scope = kind === 'review' && (data.scope === 'folder' || rel === FOLDER) && !this.single ? 'folder' : 'file';
     let vps = [];
     if (kind === 'review') {
@@ -393,13 +394,14 @@ export class ReviewStore {
       const want = new Set(Array.isArray(data.viewpoints) ? data.viewpoints : []);
       vps = parseViewpoints(text).filter((v) => want.has(v.name) && (scope === 'folder' || v.scope === 'file'));
     }
-    const req = { kind, target: this.#abs(scope === 'folder' ? null : rel), scope, viewpoints: vps, extra: data.extra };
+    const req = { kind, target: this.#abs(scope === 'folder' ? null : rel), scope, viewpoints: vps, extra: data.extra, office };
     let claude = null;
     try { claude = this.io.runClaude && this.io.findClaude ? await this.io.findClaude() : null; } catch { claude = null; }
     if (!claude) return [200, { mode: 'copy', text: buildRequest(req) }];
     if (this.run?.state === 'running') return [409, { error: 'Claude Code がすでに動いています。終わるか、取り消してから頼んでください' }];
 
     const run = { id: Date.now(), kind, scope, doc: rel, started: new Date().toISOString(), state: 'running' };
+    if (office) run.office = true;
     // 書かれたかどうかを終わったあとで見るため、対象の ai.json の更新時刻を覚えておく
     let watched = [rel];
     if (scope === 'folder') { try { watched = [FOLDER, ...(await this.listing()).files.filter((r) => hasText(r))]; } catch { watched = [rel]; } }
@@ -407,14 +409,23 @@ export class ReviewStore {
       try { return new Map((await this.io.statDocs(watched)).map((x) => [x.rel, x.ai_mtime || 0])); } catch { return null; }
     };
     const before = await aiMtimes();
+    // Office の要約では Bash を許すので、元のファイルが書き換えられていないかを終わったあとで確かめる
+    const srcMtime = async () => { try { return (await this.io.statDocs([rel]))[0]?.md_mtime ?? null; } catch { return null; } };
+    const srcBefore = office ? await srcMtime() : null;
     this.run = run;
     this.onRun?.(run);
     const prompt = buildRequest({ ...req, now: new Date().toISOString() });
     // 終わるのは待たずに返す（列にも並べない。並べると、その間ほかの操作が止まる）
     Promise.resolve()
-      .then(() => this.io.runClaude(prompt, denyRules()))
+      .then(() => (office ? this.io.runClaude(prompt, denyRules(), { office: true }) : this.io.runClaude(prompt, denyRules())))
       .then((r) => r || {}, (e) => ({ ok: false, err: errText(e) }))
-      .then((r) => this.#enqueue(() => this.#finishRun(run, r, before, aiMtimes)))
+      .then(async (r) => {
+        if (office && srcBefore != null) {
+          const after = await srcMtime();
+          if (after != null && after !== srcBefore) run.srcChanged = true;
+        }
+        return this.#enqueue(() => this.#finishRun(run, r, before, aiMtimes));
+      })
       .catch((e) => console.warn(`[Claude Code] ${errText(e)}`));
     return [200, { mode: 'run', run }];
   }
@@ -698,7 +709,7 @@ export class ReviewStore {
       const d = await this.ensure(rel);
       const ai = {
         summary: this.#summaryView(d.ai.summary, d.mtime),
-        summaryable: hasText(rel), // 要約できるのは MD とテキストだけ
+        summaryable: !!summaryKind(rel), // MD・テキスト・PDF・CSV・Office（§14.3）
         proposals: d.ai.proposals.map((p) => ({ ...p, ...aiStatus(p, d.comments) })),
       };
       return [200, { version: d.version, comments: d.comments, blocks: d.blocks.length, ai, run: this.run }];
