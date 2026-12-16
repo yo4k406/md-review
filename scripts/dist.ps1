@@ -1,7 +1,7 @@
 ﻿# 配布用の zip を作る。
 #   1. 画面一式を app/dist に組み立てる（build-front.mjs）
 #   2. release ビルド（tauri build。インストーラは作らない）
-#   3. release/docair-app-<版>/ に docair.exe と README.txt を置き、release/docair-app-<版>.zip にする
+#   3. release/docair-app-<版>/ に docair.exe と README.md を置き、release/docair-app-<版>.zip にする
 #   4. Claude Code のプラグインを release/marketplace/ に組み立てる（build-plugin.mjs。手元のマーケットプレイスの形）
 #   5. プラグインの中身を release/docair-plugin-<版>.zip にする（claude.ai の組織のプラグインに「ファイルをアップロード」で上げる用。
 #      zip を開いたすぐ下に .claude-plugin/・skills/・agents/ が来る）
@@ -39,7 +39,7 @@ if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }
 if (Test-Path $zip) { Remove-Item $zip -Force }
 New-Item -ItemType Directory -Force $dir | Out-Null
 Copy-Item $exe $dir
-Copy-Item (Join-Path $repo 'dist-files\README.txt') $dir
+Copy-Item (Join-Path $repo 'dist-files\README.md') $dir
 Compress-Archive -Path $dir -DestinationPath $zip
 
 $exeMB = '{0:N1}' -f ((Get-Item (Join-Path $dir 'docair.exe')).Length / 1MB)

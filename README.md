@@ -1,153 +1,127 @@
-# docair
+# docair（ドックエア）
 
-docair（ドックエア）。以前の名前は md-review（リポジトリ名・フォルダ名は md-review のまま）。
+マークダウンなどの資料を開いて、段落・語句・ファイル単位で指摘（コメント）を書き込むためのツールです。
+書いた指摘は資料の隣の `.review/` フォルダに貯まり、Claude Code がそれを読んで資料を直します。資料そのものには書き込みません。
 
-マークダウンなどの資料を開いて、段落・語句・ファイル単位で指摘（コメント）を書き込むためのツール。
-指摘は資料の隣の `.review/*.comments.json` に貯まり、Claude Code がそれを読んで資料を直す。資料そのものには書き込まない
-（テキスト・画像も見られ、Word・Excel などは既定のアプリで開く）。`.review/` のフォルダとファイルの形は md-review のときから変えていない。
+開発する人向けの手順は [docs/develop.md](docs/develop.md) にあります。
 
-このリポジトリで次の3つを作る。中身は `core/` と `ui/` を共通で使う。
+## できること
 
-| 形 | 場所 | 必要なもの |
-|---|---|---|
-| デスクトップ版アプリ（主な使い方） | `app/`（Tauri 2。`docair.exe`） | WebView2 のみ |
-| Claude Code プラグイン（スキル `docair:review` と、下見・要約のエージェント） | `skill/`・`agents/`（組み立て先 `release/marketplace/docair/`） | Windows ではアプリを呼ぶので Node 不要 |
-| ブラウザ版（Windows 以外、アプリが無いとき） | `skill/scripts/review.js` | Node |
+- **指摘を書く**：段落ごと・選んだ語句ごと・ファイル全体・開いたフォルダ全体に指摘を書けます。書いた指摘はすぐ保存され、「対応済」「見送り」にしたり消したりできます
+- **Claude Code に直してもらう**：Claude Code に「指摘を反映して」と頼むと、指摘を読んで資料を直し、指摘に返信を書きます
+- **AIの下見**：人が読む前に、Claude が表記揺れ・矛盾・あいまいな表現などを探し、指摘の提案として書いておきます。提案は、採用（直して自分の指摘にする）か却下を選べます
+- **AIの要約**：資料の目的・結論・決まっていないことを、画面右の「要約」タブに出します
+- **いろいろなファイルを見る**：マークダウンのほかに、テキスト・画像・Office なども一覧に出ます
+- **ほかのアプリでの変更をすぐ表示**：資料や指摘がほかのアプリ（Claude Code など）で書き換えられると、すぐ表示に反映されます
 
-この README は開発の手順をまとめる。ほかの文書の役割は次のとおり。
+### 見られるファイル
 
-- どう動くか・設計判断: [docs/仕様書.md](docs/仕様書.md)
-- 進み具合と残っている課題: [docs/ロードマップ.md](docs/ロードマップ.md)
-- Claude で作業するときのルール: [CLAUDE.md](CLAUDE.md)
-- 利用者向けの説明（配布物に入れるもの）: [dist-files/README.txt](dist-files/README.txt)
+| 種類 | 拡張子 | 開いたとき | 指摘 | 要約 |
+|---|---|---|---|---|
+| マークダウン | `.md` | 整形して表示（mermaid の図も描く） | 段落・語句・ファイル全体 | できる |
+| テキスト | `.txt` `.log` `.json` `.yaml` `.yml` `.xml` | 文字のまま表示 | 段落・語句・ファイル全体 | できる |
+| 画像 | `.png` `.jpg` `.gif` `.svg` `.webp` など | 1枚表示（押すと拡大） | ファイル全体 | — |
+| Office など | `.docx` `.xlsx` `.pptx` `.csv` `.pdf` `.drawio` など | ファイル名と「既定のアプリで開く」ボタン | ファイル全体 | PDF・CSV・Word・Excel・PowerPoint（新しい形式）はできる |
 
-## 構成
+- 表に無いファイル（`.exe` など）は、普段は一覧に出ません。一覧の上の「すべて表示」を入れると、表に無いファイルと空のフォルダも出ます（場所をエクスプローラーで開けるだけで、指摘は書けません）
+- 「すべて表示」を入れても、`node_modules`・`.git`・`.review` の中は出ません
+- AIの下見ができるのは、マークダウンとテキストです
 
-| 場所 | 中身 |
+## 使い方
+
+使い方は3通りあります。どれで開いても、同じ `.review/` に同じ形で指摘が貯まります。
+
+| 使い方 | 向いている場面 |
 |---|---|
-| `skill/` | スキル（`SKILL.md`）とブラウザ版（`scripts/review.js`）。プラグインの `skills/review/` に組み立てる |
-| `agents/` | エージェント（`precheck.md`・`summary.md`）と、その共通の決まり（`_common.md`）。プラグインの `agents/` に組み立てる |
-| `core/` | ブロック分割・指摘の紐づけ・描画・指摘の管理。アプリとブラウザ版で共通 |
-| `ui/` | レビュー画面のテンプレート。アプリとブラウザ版で共通 |
-| `app/src/` | アプリの画面側（タブ枠 `shell.js`、iframe 内のローダー、ストア、設定） |
-| `app/src-tauri/` | Rust 側（ファイルの読み書き・監視・ロック・画像の配信・設定の保存） |
-| `scripts/` | ビルド・配布・開発用の補助 |
-| `test/` | `core/` とブラウザ版のサーバ、プラグインの形のテスト（`skill/` を `.skill-stage/` に組み立てて動かす） |
-| `dist-files/` | 配布 zip に入れるファイル |
+| Claude Code のプラグイン | Claude Code から資料を開く・指摘を反映させる・下見や要約を頼む |
+| デスクトップ版アプリ | 資料を開いてレビューする（プラグインから開いたときもこのアプリが開く） |
+| ブラウザ版 | Windows 以外の PC や、アプリが使えないとき |
 
-## 必要なもの（開発する PC だけ）
+### Claude Code のプラグインとして
 
-- Rust（rustup、MSVC ツールチェーン）
-- Visual Studio Build Tools（C++ によるデスクトップ開発）
-- Node（volta で管理。画面のバンドルとテストにだけ使う）
+claude.ai の組織に上げられた `docair` プラグインを入れると、Claude Code から docair を使えます。
 
-使う PC には、WebView2 ランタイムのほかは何も要らない。
+入れたら、Claude Code に次のように頼みます。
 
-```powershell
-npm install
-```
+| 頼み方の例 | 起きること |
+|---|---|
+| 「docs フォルダをレビューしたい」「この資料をアプリで開いて」 | docair のアプリ（無ければブラウザ）で資料を開く |
+| 「指摘を反映して」「指摘を直して」 | 指摘を読んで資料を直し、指摘に返信を書く |
+| 「下見して」「事前チェックして」 | 表記揺れ・矛盾などの提案を書いておく（アプリでは提案として出る） |
+| 「要約して」 | 要約を書いておく（アプリの「要約」タブに出る） |
 
-## 開発
+### デスクトップ版アプリ
 
-```powershell
-npm run dev
-```
+1. `docair-app-<版>.zip` を好きな場所に展開します。インストールは要りません
+2. `docair.exe` をダブルクリックします
+3. 「フォルダを開く」か「ファイルを開く」で資料を開きます。フォルダや資料を、ウィンドウにドロップしても開けます
+4. 段落の左の「＋」、または文字を選んで「💬 ここに指摘」で指摘を書きます
+5. Claude Code で「指摘を反映して」と頼むと、資料が直ります。アプリは開いたままで構いません
 
-画面一式を `app/dist/` に組み立ててから、`tauri dev` で起動する。
-`app/src/`・`core/`・`ui/` を直したら、もう一度 `npm run build:front` を走らせてアプリを読み直す。
+- 1つのウィンドウでタブを複数開けます。前回開いていたタブは、次に起動したときに戻ります
+- 「AIで下見」「要約を作る」のボタンで、Claude Code に下見と要約を頼めます。使うモデル（Sonnet・Opus）は ⚙ 設定で選べます
+- Claude Code が入っていない PC では、ボタンを押すと依頼文がコピーされます。Claude Code に貼り付けて頼んでください
+- 本文を PDF に出力できます
 
-起動中のアプリを外から調べるときは、WebView2 のデバッグポートを開けて起動し、`scripts/cdp.mjs` を使う。
+キー操作やデータの置き場所などの詳しい説明は、zip に入っている `README.md` にあります。
 
-```powershell
-$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9223'; npm run dev
-```
+### ブラウザ版
 
-```powershell
-node scripts/cdp.mjs eval "mdr.tabs.length"
-```
+Windows 以外の PC や、アプリが使えないときは、プラグインのスキルがブラウザ版で開きます（Claude Code に「ブラウザで開いて」と頼んでも使えます）。
+ブラウザ版には Node が必要です。
 
-確認のときに既定のアプリ（Excel など）を開かせないようにするには、環境変数 `DOCAIR_NO_OPEN=1` を付ける（以前は `MD_REVIEW_NO_OPEN`）。
+同じフォルダは、アプリとブラウザ版のどちらか片方でしか開けません（指摘の書き込みがぶつからないようにするため）。
 
-## テスト
+## プラグインの中身と役割
 
-```powershell
-npm test
-```
-
-## プラグインとして入れる
-
-docair は Claude Code の**プラグイン**として入れる（以前は md-review の名前で、スキルとして `~/.claude/skills/md-review` に置いたり、プラグイン `md-review@md-review-local` として入れたりしていた）。
-プラグインの中身のソースもすべてこのリポジトリが正。入れた先（`~/.claude/plugins/cache/docair-local/…`）のファイルは手で直さない。
-
-```powershell
-npm run dist             # release/marketplace/ にプラグインを組み立てる（アプリの exe も入る）
-npm run publish-plugin   # 手元のマーケットプレイス docair-local を登録し（済みなら読み直し）、docair@docair-local を入れ直す
-```
-
-プラグインの中身は次の3つ。
-
-| 種類 | 名前 | 呼ぶもの | 中身 |
+| 種類 | 名前 | 使うもの | 役割 |
 |---|---|---|---|
-| スキル | `docair:review`（ソース `skill/`） | 人 | 開く・指摘を反映する。「下見して」「要約して」は下のエージェントに Agent ツールで任せる（今の時刻を調べて依頼文に入れる） |
-| エージェント | `docair:precheck`（ソース `agents/precheck.md`） | アプリ（`--agent`）と review | 下見の作法。tools は Read, Glob, Grep, Edit, Write。model は sonnet |
-| エージェント | `docair:summary`（ソース `agents/summary.md`） | アプリ（`--agent`）と review | 要約の作法（Office の読み方を含む）。tools に Bash も入る。model は sonnet |
+| スキル | `docair:review` | 人（Claude Code に頼む） | 資料を開く・指摘を反映する。「下見して」「要約して」と頼まれたら、下の2つに任せる |
+| エージェント | `docair:precheck` | アプリの「AIで下見」と、`docair:review` | 下見係。観点に沿って資料を読み、提案を書く。資料は書き換えない |
+| エージェント | `docair:summary` | アプリの「要約を作る」と、`docair:review` | 要約係。資料を読んで要約を書く。Office は python などで中身を取り出して読む |
+| アプリ | `docair.exe`（スキルの中に入っている） | `docair:review` | デスクトップ版アプリ。プラグインから開いたときも、zip のアプリと同じように使える |
 
-| 組み立てたもの（`release/marketplace/`） | 中身 |
+- 人が頼むのはスキル `docair:review` だけです。2つのエージェントは、アプリかスキルから呼ばれます
+- 下見の観点は、資料のフォルダに `.review/観点.md` を置くと、そちらを使います（無ければ既定の観点を使います）
+
+## 動作環境と制限
+
+| 項目 | 内容 |
 |---|---|
-| `.claude-plugin/marketplace.json` | 手元のマーケットプレイス（名前 `docair-local`） |
-| `docair/.claude-plugin/plugin.json` | 名前・版（`tauri.conf.json` の版）・説明 |
-| `docair/README.md` | プラグインの中身の説明 |
-| `docair/skills/review/` | スキルの中身（`scripts/build-skill.mjs` で組み立てる。`bin/docair.exe` も入る） |
-| `docair/agents/` | `precheck.md`・`summary.md` |
+| OS | Windows 10 / 11（64ビット）。ほかの OS ではブラウザ版を使う |
+| 必要なもの | Microsoft Edge WebView2 ランタイム（Windows 11 には最初から入っている）。インストールや Node は要らない |
+| AIの機能 | Claude Code が必要。無いときは依頼文のコピーになる |
+| Office の要約 | 中身を取り出すために、python・PowerShell などを使う |
+| ブラウザ版 | Node が必要 |
+| 通信 | AIの機能のほかは、外に通信しない（ネットワークなしで動く） |
+| 資料の扱い | 読むだけ。書き換えるのは Claude Code に「指摘を反映して」と頼んだときだけ |
+| 署名 | exe に署名がないため、初めて起動したときに「Windows によって PC が保護されました」と出ることがある。「詳細情報」→「実行」で起動する |
+| 同時に開く | 同じフォルダは、アプリとブラウザ版のどちらか片方でしか開けない |
 
-- エージェントは自分のフォルダの場所を知らされないので、`scripts/build-plugin.mjs` が組み立てるときに、`agents/*.md` の `{{common}}` に `agents/_common.md` を、`{{viewpoints}}` に `core/viewpoints.md` を書き込む
-- 入れ直すたびに、いったん外してから入れる（同じ版のままでは update で入れ替わらないため）。開いている Claude Code には、次に起動したときから効く
-- プラグインの中のアプリ（exe の4つ上に `.claude-plugin/plugin.json` があるとき）は、設定を `%LOCALAPPDATA%\docair\` に置く（プラグインは版ごと・組み立てごとに入れ替わるため）。zip のアプリは exe の隣の `docair-data\` に置く
-- 設定がまだ無ければ、初めて起動したときだけ以前（md-review）の設定を引き継ぐ。次の順に探し、最初に見つかったものを使う
+### データの置き場所
 
-  | 順 | 引き継ぐ元 |
-  |---|---|
-  | 1 | `%LOCALAPPDATA%\md-review\settings.json` |
-  | 2 | exe の隣の `md-review-data\settings.json` |
-  | 3 | `~/.claude/skills/md-review/bin/md-review-data/settings.json` |
-
-- プラグインの中のアプリは、Claude Code を起動するときに `--plugin-dir <自分のプラグインのフォルダ>` を付け、`--agent docair:precheck`（下見）・`--agent docair:summary`（要約）で動かす（同じ版の作法を使わせるため）
-- プラグインの中の docair アプリが起動中なら、閉じてから入れ直す（zip のアプリが起動していても差し支えない）
-- 手元のフォルダから入れたプラグインは、Claude Code が**組み立てたフォルダ（`release/marketplace/docair/`）から直接読む**（`~/.claude/plugins/cache/` に写しはできるが、使われない）。そのため:
-  - スキルから開くアプリは `release/marketplace/docair/skills/review/bin/docair.exe`。このアプリが起動中だと `npm run dist` が exe を上書きできずに失敗するので、閉じてから組み立て直す
-  - マーケットプレイスは、登録したときのフォルダ（今は worktree の中）を指す。そのフォルダを消したり、別の場所で組み立てるようにしたりしたら、`claude plugin marketplace remove docair-local` してから `npm run publish-plugin` で登録し直す
-- 配る場所（GitHub など）はまだ決めていない。今は手元のフォルダをマーケットプレイスにしている
-
-スキルだけを `~/.claude/skills/` に発行する入れ方（`npm run publish-skill`）はやめた。スキルだけでは下見と要約のエージェントが入らないため。
-`scripts/build-skill.mjs`（`scripts/publish-skill.mjs` から改名）は、review スキルの中身を `--dest` のフォルダに組み立てる内部用で、`build-plugin.mjs` とテストから呼ぶ。
-
-| リポジトリ | 組み立て先（`--dest`。プラグインでは `skills/review/`） |
+| データ | 置き場所 |
 |---|---|
-| `skill/SKILL.md`・`skill/scripts/` | 同じ名前 |
-| `core/*.js`・`core/*.md` | `scripts/core/` |
-| marked・mermaid（`scripts/vendor.mjs`。アプリに入れるものと同じ） | `scripts/vendor/` |
-| `ui/*` | `templates/` |
-| release の `docair.exe`（あれば） | `bin/docair.exe` |
+| 指摘 | 資料と同じフォルダの `.review/`（例：`docs/仕様.md` の指摘は `docs/.review/仕様.comments.json`、`docs/見積.xlsx` の指摘は `docs/.review/見積.xlsx.comments.json`） |
+| AIの提案と要約 | 同じ `.review/` の `*.ai.json` |
+| アプリの設定（zip のアプリ） | `docair.exe` の隣の `docair-data\`（書き込めない場所に置いたときは `%LOCALAPPDATA%\docair\`） |
+| アプリの設定（プラグインのアプリ） | `%LOCALAPPDATA%\docair\` |
 
-スキルは `node_modules` なしで動く。組み立て先に `node_modules/`・`package*.json` が残っていれば消す。
+- 資料を人に渡すとき、指摘を渡したくなければ `.review` フォルダを除いてください
 
-## 配布
+### 技術の概要
 
-```powershell
-npm run dist
-```
-
-画面の組み立て → release ビルド → `release/docair-app-<版>/`（`docair.exe` と `README.txt`）→ `release/docair-app-<版>.zip` の順に作る。
-版は `app/src-tauri/tauri.conf.json` の `version` を使う。上げるときは `app/src-tauri/Cargo.toml` の `version` も揃える。上げ方の基準は [CLAUDE.md](CLAUDE.md) の「版の上げ方」。
-
-あわせて、Claude Code のプラグイン（`release/marketplace/`。上の「プラグインとして入れる」）と、それを固めた `release/docair-plugin-<版>.zip` を作る。
-
-| 作るもの | 中身・使い道 |
+| 項目 | 内容 |
 |---|---|
-| `release/docair-app-<版>.zip` | アプリだけ（`docair.exe` と `README.txt`） |
-| `release/marketplace/` | 手元のマーケットプレイス `docair-local`。`npm run publish-plugin` で入れる |
-| `release/docair-plugin-<版>.zip` | プラグインの中身（開いたすぐ下に `.claude-plugin/`・`skills/`・`agents/`・`README.md`）。claude.ai の組織の管理画面の「プラグインを追加」→「ファイルをアップロード」で上げる（上げるのは人が行う） |
+| アプリ | Tauri 2（Rust と、Windows の WebView2）。exe 1本 |
+| 画面 | アプリとブラウザ版で同じ JavaScript を使う。マークダウンの表示に marked、図に mermaid（どちらも同梱） |
+| AIの呼び出し | アプリが Claude Code（`claude -p`）を、下見係・要約係のエージェントを指定して起動する。書き込めるのは `.review/*.ai.json` だけに絞っている |
 
-スキルだけの zip（以前の `md-review-skill-<版>.zip`）は作らない。スキルだけでは下見と要約のエージェントが入らないため。
+## ほかの文書
 
-exe には署名をしていないので、初回の起動で SmartScreen の警告が出る（利用者向けの README.txt で案内している）。
+| 文書 | 中身 |
+|---|---|
+| [docs/develop.md](docs/develop.md) | 開発する人向けの手順（構成・開発・テスト・組み立て・配布） |
+| [docs/spec.md](docs/spec.md) | 仕様書（振る舞いと設計判断） |
+| [docs/roadmap.md](docs/roadmap.md) | ロードマップ（進み具合と残っている課題） |
+| [dist-files/README.md](dist-files/README.md) | アプリの zip に入る説明書 |

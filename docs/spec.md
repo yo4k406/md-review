@@ -11,7 +11,7 @@ docair（ドックエア。以前の名前は md-review）は、マークダウ�
 
 名前を変えても、`.review/` のフォルダとファイルの形は変えていない（今までの指摘がそのまま読める）。リポジトリ名（md-review）も変えていない。
 
-このリポジトリで次の3つを作る。中身（ブロック分割・指摘の管理・描画・画面）は `core/` と `ui/` を共通で使う。
+このリポジトリで次のものを作る（アプリ・プラグイン〔スキルとエージェント〕・ブラウザ版）。中身（ブロック分割・指摘の管理・描画・画面）は `core/` と `ui/` を共通で使う。
 
 | 形 | 場所 | 使う場面 | 必要なもの |
 |---|---|---|---|
@@ -69,8 +69,8 @@ flowchart LR
 
 | 担当 | 処理 | コード |
 |---|---|---|
-| 画面側（JS） | ブロック分割、指摘の紐づけ直し、`/api/*` の処理（指摘の追加・変更・削除、条件付きの書き込み、外部更新の読み直し）、marked による描画、リンク・画像パスの書き換え、見出し id の付与、mermaid の描画 | `core/`（アプリとブラウザ版で共通。`blocks.js`・`render.js`・`review-store.js`）。アプリ側の `store.js` は、ファイル操作を invoke に渡すだけ |
-| Rust 側 | フォルダ走査、MD・JSON の読み書き、ファイル監視、画像の配信、ロック、ダイアログ、PDF出力、設定の保存 | `app/src-tauri/src/` |
+| 画面側（JS） | ブロック分割、指摘の紐づけ直し、`/api/*` の処理（指摘の追加・変更・削除、条件付きの書き込み、外部更新の読み直し）、marked による描画、リンク・画像パスの書き換え、見出し id の付与、mermaid の描画 | `core/`（アプリとブラウザ版で共通。`blocks.js`・`render.js`・`review-store.js`・`kinds.js`・`ai-request.js`）。アプリ側の `store.js` は、ファイル操作を invoke に渡すだけ |
+| Rust 側 | フォルダ走査、MD・JSON の読み書き、ファイル監視、画像とアイコンの配信、ロック、設定の保存、既定のアプリ・エクスプローラーで開く、Claude Code の起動（`claude.rs`）、コマンドから開く入り口（`cli.rs`） | `app/src-tauri/src/` |
 
 **ブロック分割と紐づけは画面側に一本化する。** Rust に移植すると、アプリとブラウザ版で実装が二重になり、
 アンカーのハッシュがずれた瞬間に指摘が外れるため。
@@ -93,7 +93,7 @@ flowchart LR
 └──────────────────────────────────────────────────────────┘
 ```
 
-- タブの名前はフォルダ名（MD ファイルを開いた場合はファイル名）。ホバーするとフルパスが出る
+- タブの名前はフォルダ名（ファイルを1つ開いた場合はファイル名）。ホバーするとフルパスが出る
 - 未対応の指摘があれば、タブ名の横に件数を出す
 
 ### 4.2 スタート画面
@@ -104,7 +104,7 @@ flowchart LR
 - 最近使ったもの（最大10件。存在しなくなったものはグレーで表示し、押すと一覧から外す）
 - 「ここにフォルダや MD をドロップ」の案内
 
-設定はバーの ⚙ から開く（起動時に前回のタブを戻すか、最近使ったものの消去、データの置き場所の表示）。
+設定はバーの ⚙ から開く（起動時に前回のタブを戻すか、最近使ったものの消去、AIの下見で使うモデル〔Sonnet・Opus〕、データの置き場所の表示）。
 
 ### 4.3 レビュー画面（タブの中身）
 
@@ -152,9 +152,9 @@ flowchart LR
 
 ### 5.1 単位
 
-**1タブ = 開いたフォルダ、または MD ファイル1つ。**
+**1タブ = 開いたフォルダ、またはファイル1つ（MD・テキスト・画像）。**
 
-- フォルダを開いた場合: 配下の `.md` を再帰的に集める（ブラウザ版と同じ除外ルール）
+- フォルダを開いた場合: 配下のツリーに出るファイル（§4.3 の表）を再帰的に集める。`node_modules` `.git` `.claude` `review` `outputs` `dist` `build` と、`.` で始まるファイル・フォルダは見ない（ブラウザ版も同じ。「すべて表示」のときは §4.3）
 - MD ファイルを開いた場合: **そのファイル1つだけ**を対象にする（親フォルダは走査しない。§9 決定事項 3）
 
 ### 5.2 タブの中身の分離
@@ -194,7 +194,7 @@ flowchart LR
 | exe に MD やフォルダをドロップ／コマンドライン引数 | その対象だけを開く（前回のタブは戻さない） |
 | アプリが起動中に、もう一度 exe を起動 | **既存のウィンドウに渡して、新しいタブで開く**（多重起動しない） |
 | `docair.exe --wait <対象>` | **コマンドから開く。** ウィンドウは出さず、自分を `--wait` なしで起動し直して渡し（上の2行と同じ動き）、アプリがそのフォルダのロックを取るまで最大5秒待つ。結果は終了コード（0 開けた／1 開けない／2 確かめられなかった）と出力で返す。Office などは既定のアプリで開いて 0。ブラウザ版が同じフォルダを開いていれば 1。画面のあるアプリなので、PowerShell からは `\| Out-String` を付けないと待たない（`src-tauri/src/cli.rs`） |
-| Claude Code の `docair:review` スキル | Windows で exe があれば `docair.exe --wait` を呼ぶ（**Node は不要**）。exe がない・Windows 以外・「ブラウザで開いて」のときは `review.js`（ブラウザ版。Node が必要）。発行と配布のしかたは [README](../README.md) |
+| Claude Code の `docair:review` スキル | Windows で exe があれば `docair.exe --wait` を呼ぶ（**Node は不要**）。exe がない・Windows 以外・「ブラウザで開いて」のときは `review.js`（ブラウザ版。Node が必要）。組み立てと配布のしかたは [develop.md](develop.md) |
 | `.md` の関連付け・右クリックメニュー | 作らない（2026-12-09 に見送り） |
 
 ## 7. Rust 側のコマンド
@@ -211,6 +211,7 @@ Rust が受け持つのはファイルまわりだけで、ブロック分割・
 | `read_md` | `tab, rel` | `{ text, mtime }` | MD かテキストの本文（BOM は残す。ブラウザ版と同じ）。テキストは UTF-8 で読めなければ Shift_JIS として読む |
 | `read_comments` | `tab, rel` | `{ text, mtime }` か `null` | `.review/<名前>.comments.json`（無ければ以前の `review/`）。どちらにも無ければ `null`。`rel` が空文字なら root の `.review/.folder.comments.json`（§13。`write_comments` も同じ） |
 | `read_comments_many` | `tab, rels` | `[{ rel, text, mtime }]` | 複数の指摘ファイルを1回で読む。あるものだけを返す（ツリーの件数表示用） |
+| `read_ai_many` | `tab, rels` | `[{ rel, text, mtime }]` | 複数の ai.json を1回で読む。読み方は `read_comments_many` と同じ（ツリーの「AI n」の件数用） |
 | `write_comments` | `tab, rel, text \| null, expect` | `{ ok, mtime }` | 今の更新時刻が `expect` と同じときだけ書く（§8.1）。`null` ならファイルを消す。一時ファイルに書いてからリネームする |
 | `stat_docs` | `tab, rels` | `[{ rel, md_mtime, json_mtime }]` | 更新時刻だけを返す（外部更新の確認用） |
 | `open_file` | `tab, rel` | – | root の中の画像と Office などを既定のアプリで開く（表に無い拡張子は開かない） |
@@ -219,9 +220,9 @@ Rust が受け持つのはファイルまわりだけで、ブロック分割・
 | `read_ai` | `tab, rel` | `{ text, mtime }` か `null` | `.review/<名前>.ai.json`（§14.3）。`rel` が空文字なら root の `.review/.folder.ai.json` |
 | `write_ai` | `tab, rel, text \| null, expect` | `{ ok, mtime }` | `write_comments` と同じ条件付きの書き込みで、`ai.json` を書く |
 | `read_viewpoints` | `tab` | `text` か `null` | root の `.review/観点.md`（§14.2）。無ければ `null`（画面は既定の一覧を使う） |
-| `find_claude` | – | `path` か `null` | Claude Code（`claude`）の場所。PATH、`%USERPROFILE%\.local\bin\claude.exe` の順に探す |
-| `run_claude` | `tab, prompt, deny, agent, model` | `{ ok, cancelled, code, err, out }` | `claude -p` を起動し、終わるまで待つ（§14.1）。依頼文は標準入力で渡す。`agent` は `precheck`（下見）・`summary`（要約）で、エージェント `docair:<agent>` として起動する。`model` は `sonnet`・`opus`・null（エージェントに決めたモデル）。1つのタブで同時に1つまで |
-| `cancel_claude` | `run` | – | 実行中の `claude` を止める |
+| `find_claude` | – | `path` か `null` | Claude Code（`claude`）の場所。PATH、`%USERPROFILE%\.local\bin`、`%APPDATA%\npm` の順に、`claude.exe`・`claude.cmd` を探す |
+| `run_claude` | `tab, prompt, deny, agent, model, office` | `{ ok, cancelled, code, err, out }` | `claude -p` を起動し、終わるまで待つ（§14.1）。依頼文は標準入力で渡す。`agent` は `precheck`（下見）・`summary`（要約）で、エージェント `docair:<agent>` として起動する。`model` は `sonnet`・`opus`・null（エージェントに決めたモデル）。`office` が true なら Office の要約として Bash（python・powershell など）を足す（§14.1）。1つのタブで同時に1つまで |
+| `cancel_claude` | `tab` | `bool` | そのタブで動いている `claude` を、子プロセスごと止める。動いていなければ false |
 | `initial_targets` | – | `[path]` | 起動時の引数（1回だけ返す） |
 | `get_settings` / `set_settings` | – / `text` | 設定 | §8.2 |
 | `open_data_dir` | – | – | データフォルダをエクスプローラーで開く |
@@ -233,9 +234,8 @@ Rust が受け持つのはファイルまわりだけで、ブロック分割・
 
 | イベント | 内容 |
 |---|---|
-| `fs-changed { tab, rels, tree }` | MD か指摘ファイルが変わった（250ms まとめてから送る）。`rels` は対応する MD の相対パス、`tree` は `.md` の追加・削除・改名があったか。画面側は更新時刻を見て、自分の書き込みを除いて読み直し、表示中のファイルならレビュー画面に状態を取りに行かせる（`mdReviewPull`。画面全体を読み直すかは画面が版で決める） |
+| `fs-changed { tab, rels, tree }` | MD か指摘ファイルが変わった（250ms まとめてから送る）。`rels` は対応する MD の相対パス、`tree` はツリーを作り直すか（ツリーに出るファイルの追加・削除・改名、または「すべて表示」に出るファイル・フォルダの増減があったとき）。画面側は更新時刻を見て、自分の書き込みを除いて読み直し、表示中のファイルならレビュー画面に状態を取りに行かせる（`mdReviewPull`。画面全体を読み直すかは画面が版で決める） |
 | `open-request [path]` | 2回目の起動で、開く対象が届いた |
-| `claude-done { tab, run, ok, error }` | `run_claude` で起動した `claude` が終わった。失敗したときは `error` にエラー出力の先頭を入れる。結果そのもの（`ai.json` の変更）は `fs-changed` で届く |
 
 **画像の配信**: 独自プロトコル `mdr`（WebView2 では `http://mdr.localhost/<tab>/<相対パス>`）で返す。
 ブラウザ版と同じく **root の中だけ、画像の拡張子だけ**（`png` `jpg` `jpeg` `gif` `svg` `webp` `avif` `bmp` `ico`）。SVG には CSP を付ける。
@@ -262,8 +262,9 @@ Rust が受け持つのはファイルまわりだけで、ブロック分割・
 |---|---|
 | 最近使ったもの | 最大10件。MD やフォルダを開くたびに先頭に足す（タブの復元で開き直したものは足さない） |
 | タブの復元 | 開いていた対象と順番、選択中のタブ、各タブで開いていた MD。MD やフォルダを指定して起動したときは戻さない |
-| 画面の設定 | パネルの開閉・幅・高さ、ツリーの開閉状態（今は localStorage に保存しているもの） |
+| 画面の設定 | パネルの開閉・幅・高さ（全タブ共通）。ツリーの開閉と「すべて表示」は root ごとに覚える（レビュー画面が localStorage に置くものを、アプリでは設定ファイルに振り向ける） |
 | 起動時にタブを復元するか | 既定オン |
+| AIのモデル（`aiModel`） | アプリから起動する下見・要約のモデル。`sonnet`（既定）か `opus`。以前の `user` などは `sonnet` として扱う |
 
 **置き場所**: exe と同じフォルダの `docair-data\settings.json`。そこに書き込めない場合は `%LOCALAPPDATA%\docair\` に切り替え、スタート画面に小さく表示する。
 Claude Code のプラグインとして入っているとき（exe が `~/.claude/plugins/cache/` の下か、exe の4つ上に `.claude-plugin/plugin.json` がある。exe は `<プラグイン>/skills/review/bin/docair.exe`）は、はじめから `%LOCALAPPDATA%\docair\` に置く。プラグインは版ごとに別のフォルダに入るので、exe の隣に置くと更新のたびに設定が消えるため。設定画面には「プラグインとして入っているので、こちらに保存しています」と出す。手元のフォルダから入れたプラグインは、Claude Code が組み立てたフォルダから直接読むため、exe もそこから起動される（2026-12-15 に確かめた）
@@ -295,10 +296,10 @@ Claude Code のプラグインとして入っているとき（exe が `~/.claud
 |---|---|---|---|
 | 1 | 設定の置き場所 | exe と同じ場所。書き込めなければ `%LOCALAPPDATA%` | §8.2 |
 | 2 | WebView2 がない PC | 起動時に検出して、配布ページへの案内を出すだけ | 同梱すると +150MB |
-| 3 | MD ファイル1つを開いたときの範囲 | そのファイルだけ | 親フォルダを開きたいときは、画面内に「このフォルダをタブで開く」ボタンを置く |
+| 3 | MD ファイル1つを開いたときの範囲 | そのファイルだけ | 親フォルダを開きたいときは、タブのバーに「フォルダごと開く」ボタンを置く（§5.3） |
 | 4 | ブロック分割のコードをアプリとブラウザ版で共通化するか | **共通化する**（このリポジトリの `core/` を正とし、どちらもそれを使う） | 二重管理するとアンカーがずれる |
 | 5 | 対象フォルダ外の `.md` へのリンク | 無効リンクのまま | 将来は「新しいタブで開く」にしてもよい |
-| 6 | 文字コード | UTF-8 のみ（BOM 付きは可） | Shift_JIS は「読めません」と表示 |
+| 6 | 文字コード | MD は UTF-8 のみ（BOM 付きは可）。テキストは UTF-8 で読めなければ Shift_JIS として読む | MD が Shift_JIS なら文字化けして表示される（読めませんとは出さない） |
 | 7 | コード署名 | しない | SmartScreen の警告が出る。社内に配布するなら再検討 |
 
 ## 10. 対象外（今回は作らない）
@@ -327,7 +328,7 @@ Claude Code のプラグインとして入っているとき（exe が `~/.claud
 |---|---|
 | 画面のバンドル | `marked` と `mermaid`（ESM 版のみ、source map 除外）を同梱。CDN は使わない。スキルにも同じものを `scripts/vendor/` に入れ、`node_modules` は持たない（`scripts/vendor.mjs` で共通化） |
 | 出力 | `docair.exe`（単体）。zip にして配布してもよい |
-| 配布物 | アプリは `release/docair-app-<版>.zip`（`docair.exe` と `README.txt`。WebView2 の案内、データの置き場所）。プラグインは `release/docair-plugin-<版>.zip` |
+| 配布物 | アプリは `release/docair-app-<版>.zip`（`docair.exe` と `README.md`。WebView2 の案内、データの置き場所）。プラグインは `release/marketplace/`（手元のマーケットプレイス `docair-local`）と、組織のプラグインに上げる用の `release/docair-plugin-<版>.zip`（`.claude-plugin/`・`skills/`・`agents/`・`README.md`）。スキルだけの zip は作らない |
 
 ## 13. フォルダ全体への指摘
 
@@ -377,7 +378,7 @@ Claude Code のプラグインとして入っているとき（exe が `~/.claud
 
 A で起動するときの決まり。
 
-- 使わせる道具は、読むもの（Read・Glob・Grep）と、`.review/` の `*.ai.json` への書き込みだけ。**MD と `comments.json` には書かせない**
+- 使わせる道具は、読むもの（Read・Glob・Grep）と、`.review/` の `*.ai.json` への書き込みだけ（Office の要約だけは、中身を取り出すための Bash も許す。下の「Office の要約だけは〜」）。**MD と `comments.json` には書かせない**
 - 画面がないので、許可していない操作は聞かずに断る設定で起動する
 - **作法はエージェントが持つ。** 下見はエージェント `docair:precheck`、要約は `docair:summary` として起動する（`--agent`。`run_claude` に `agent` で `precheck`／`summary` を渡す）。
   作法のソースはリポジトリ直下の `agents/precheck.md`・`agents/summary.md` と共通の決まり `agents/_common.md`。エージェントは自分のフォルダの場所を知らされないので、`build-plugin.mjs` が組み立て時に `_common.md` と `core/viewpoints.md` を本文に書き込む
@@ -418,7 +419,7 @@ claude -p --output-format text --permission-mode dontAsk
 - ユーザー設定は読む（読まないと、入れてある docair プラグインが読み込まれない）。そのため、禁止の表に無いファイル（`.review` の外の `.json` など）は、ユーザーが「編集を常に許可」にしていれば書ける余地が残る。本文と指摘は守られる
 - 環境変数 `CLAUDECODE` は外して起動する（Claude Code の中から起動されたアプリでも、入れ子とみなされないように）
 - Claude Code の場所は、PATH、`%USERPROFILE%\.local\bin`、`%APPDATA%\npm` の順に探す（`find_claude`）
-- 実行中は、ボタンの場所に「下見中…」と取り消しボタン（`cancel_claude`）を出す。1つのタブで同時に動かせるのは1つだけ
+- 実行中は「AIで下見」ボタンを押せなくし、取り消しは上の帯の「取り消す」で行う（`cancel_claude`）。1つのタブで同時に動かせるのは1つだけ
 - **動いていること・終わったことが分かるようにする：**
   - 実行中は、右パネルのいちばん上に紫の帯で「Claude Code が下見中です（3分）— フォルダ全体」と動いている印を出す。アプリのタブ名の横にも印を付ける（別のタブを見ていても分かるように）
   - 終わったら「下見が終わりました。提案 7 件（このファイル 3 件）」と出し、AIの提案の欄を開く。別のタブを見ていたら、そのタブ名の印を「済」に変えて、開くまで残す
@@ -426,7 +427,7 @@ claude -p --output-format text --permission-mode dontAsk
   - 正常に終わっても、対象の `ai.json` が1つも書かれていなければ「結果が書かれませんでした」と、Claude の出力の最後を出す（Claude が質問して終わった、など）。下見で提案が0件なら「提案はありませんでした」
   - Claude Code に直接「下見して」と頼んだときは、途中の様子は出さない（`ai.json` が書かれた時点で提案が出るだけ）
 - 実行中は、その範囲の提案の採用・却下ボタンを押せなくする（`ai.json` の取り合いを避ける）
-- 結果は `ai.json` の変更として、今のファイル監視で画面に届く。終わったら `claude-done` で知らせ、失敗ならエラー出力の先頭を出す
+- 結果は `ai.json` の変更として、今のファイル監視で画面に届く。終わったことは `run_claude` の戻り値で分かり、失敗ならエラー出力の先頭（`err`）を出す
 - 2026-12-16 に確かめた結果: アプリから Word の要約が 12 秒、下見が 20 秒（提案4件。やり直しでは足されず置き換わった）。チャットで「要約して」と頼むと、`docair:review` → 今の時刻を調べる → `docair:summary` の順で書いた。ブラウザ版のコピー文も新しい形になった
 
 ### 14.2 観点
@@ -555,4 +556,4 @@ Claude Code で下見をやり直している最中に採用・却下すると�
 
 フェーズ1〜5（共通化 → 単一タブ → 複数タブ → 仕上げ → 配布）は 2026-12-10 までに完了した。
 2026-12-11 に、フォルダ全体への指摘（§13）と AIの下見（§14）を足すことにした（フェーズ6）。
-以降の課題は [ロードマップ.md](ロードマップ.md) にまとめる。
+以降の課題は [roadmap.md](roadmap.md) にまとめる。

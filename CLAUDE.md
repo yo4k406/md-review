@@ -2,8 +2,8 @@
 
 docair（ドックエア。以前の名前は md-review）。リポジトリとフォルダの名前は md-review のまま。
 
-手順の詳細は [README.md](README.md)、振る舞いと設計判断は [docs/仕様書.md](docs/仕様書.md)、
-進み具合と課題は [docs/ロードマップ.md](docs/ロードマップ.md) を見る。
+手順の詳細は [docs/develop.md](docs/develop.md)、振る舞いと設計判断は [docs/spec.md](docs/spec.md)、
+進み具合と課題は [docs/roadmap.md](docs/roadmap.md) を見る。[README.md](README.md) は使う人向け。
 
 ## 直す場所
 
@@ -21,8 +21,8 @@ docair（ドックエア。以前の名前は md-review）。リポジトリと�
 2. 動作確認（下の「確認のしかた」）
 3. アプリの作り直し: `npm run dist`（`ui/`・`core/`・`app/`・`skill/`・`agents/` を直したとき。**必ず実行する**。アプリの zip・プラグイン `release/marketplace/`・組織に上げる用のプラグインの zip `release/docair-plugin-<版>.zip` がここで作られる。最後に `== done: release\docair-plugin-<版>.zip` が出たことを確かめる）
 4. プラグインとして入れ直す: `npm run publish-plugin`（`dist` の**後に**）
-5. 文書をそろえる: 振る舞いを変えたら仕様書、使い方を変えたら `skill/SKILL.md`（下見・要約の作法なら `agents/`）、手順を変えたら README、
-   課題が片付いた・増えたらロードマップ
+5. 文書をそろえる: 振る舞いを変えたら `docs/spec.md`、使い方を変えたら README と `skill/SKILL.md`（下見・要約の作法なら `agents/`。アプリの使い方なら `dist-files/README.md` も）、
+   手順を変えたら `docs/develop.md`、課題が片付いた・増えたら `docs/roadmap.md`
 
 `npm run dist` は、起動中の docair アプリ（とくに `release/marketplace` の中の exe）があると exe を上書きできずに失敗する。
 **ユーザーのアプリを閉じるときは、先に聞く**（閉じると、開いているタブがすべて閉じる）。
@@ -51,6 +51,9 @@ docair（ドックエア。以前の名前は md-review）。リポジトリと�
 
 - 上げるのは、変更をコミットするとき。1回のコミットに機能の追加とバグ修正が混ざっていれば、機能の追加として上げる
 - 文書だけの変更（README・仕様書・CLAUDE.md など）では上げない
+- コミットしたら、続けて `npm run dist` → `npm run publish-plugin` で作り直して入れ直し、
+  `release/` に残った古い版の配布物（`docair-app-<古い版>` のフォルダ・`docair-app-<古い版>.zip`・`docair-plugin-<古い版>.zip`）を消す。
+  配布物の名前に新しい版を付けるため（起動中の docair アプリがあれば、閉じる前に聞く）
 
 ## してはいけないこと
 

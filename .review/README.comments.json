@@ -1,0 +1,128 @@
+{
+  "source": "README.md",
+  "updated": "2026-12-16T08:31:18.703Z",
+  "comments": [
+    {
+      "id": "c-001",
+      "body": "以前の内容は不要",
+      "quote": null,
+      "status": "applied",
+      "created": "2026-12-16T08:21:28.207Z",
+      "anchor": {
+        "hash": "41d42d2536",
+        "index": 2,
+        "type": "para",
+        "path": [
+          "docair（ドックエア）"
+        ],
+        "prevHash": "ecc0ac2e31",
+        "nextHash": "a1807a6b5d",
+        "content": "開発する人向けの手順は [docs/develop.md](docs/develop.md) にあります。"
+      },
+      "reply": "冒頭の「以前の名前は md-review です。…」の段落を消した"
+    },
+    {
+      "id": "c-002",
+      "body": "使う人のみでOK",
+      "quote": null,
+      "status": "applied",
+      "created": "2026-12-16T08:22:26.679Z",
+      "anchor": {
+        "hash": "c9e7968f11",
+        "index": 18,
+        "type": "list",
+        "path": [
+          "docair（ドックエア）",
+          "使い方",
+          "Claude Code のプラグインとして"
+        ],
+        "prevHash": "d409373161",
+        "nextHash": "6e97c4d37b",
+        "content": "**使う人**:claude.ai の組織に上げられた `docair` プラグインを入れます **組織に配る人(管理者)**:`docair-plugin-<版>.zip` を、claude.ai の組織の管理画面の「プラグインを追加」→「ファイルをアップロード」で上げます"
+      },
+      "reply": "管理者向けの行を消し、「claude.ai の組織に上げられた docair プラグインを入れると、Claude Code から docair を使えます。」の1文にした"
+    },
+    {
+      "id": "c-003",
+      "body": "以前は不要",
+      "quote": null,
+      "status": "applied",
+      "created": "2026-12-16T08:23:18.982Z",
+      "anchor": {
+        "hash": "8d5615982d",
+        "index": 29,
+        "type": "list",
+        "path": [
+          "docair（ドックエア）",
+          "動作環境と制限",
+          "データの置き場所"
+        ],
+        "prevHash": "904fdc3937",
+        "nextHash": "24ae3c6ccf",
+        "content": "資料を人に渡すとき、指摘を渡したくなければ `.review` フォルダを除いてください"
+      },
+      "reply": "「以前（md-review）の設定は…引き継ぎます」の行を消した"
+    },
+    {
+      "id": "c-004",
+      "body": "サイズや速さはいらない",
+      "quote": null,
+      "status": "applied",
+      "created": "2026-12-16T08:23:39.822Z",
+      "anchor": {
+        "hash": "aa484a5771",
+        "index": 31,
+        "type": "table",
+        "path": [
+          "docair（ドックエア）",
+          "動作環境と制限",
+          "技術の概要"
+        ],
+        "prevHash": "24ae3c6ccf",
+        "nextHash": "780c033c78",
+        "content": "| 項目 | 内容 | |---|---| | アプリ | Tauri 2(Rust と、Windows の WebView2)。exe 1本 | | 画面 | アプリとブラウザ版で同じ JavaScript を使う。マークダウンの表示に marked、図に mermaid(どちらも同梱) | | AIの呼び出し | アプリが Claude Code(`claude -p`)を、下見係・要約係のエージェントを指定して起動する。書き込めるのは `.review/*.ai.json` だけに絞っている |"
+      },
+      "reply": "「速さ」の行と「約5MB」を消した"
+    },
+    {
+      "id": "c-005",
+      "body": "アプリの zip に入る説明書もマークダウンで問題ないならマークダウンに",
+      "quote": null,
+      "status": "applied",
+      "created": "2026-12-16T08:24:35.974Z",
+      "anchor": {
+        "hash": "5d22eb89e5",
+        "index": 33,
+        "type": "table",
+        "path": [
+          "docair（ドックエア）",
+          "ほかの文書"
+        ],
+        "prevHash": "780c033c78",
+        "nextHash": null,
+        "content": "| 文書 | 中身 | |---|---| | [docs/develop.md](docs/develop.md) | 開発する人向けの手順(構成・開発・テスト・組み立て・配布) | | [docs/spec.md](docs/spec.md) | 仕様書(振る舞いと設計判断) | | [docs/roadmap.md](docs/roadmap.md) | ロードマップ(進み具合と残っている課題) | | [dist-files/README.md](dist-files/README.md) | アプリの zip に入る説明書 |"
+      },
+      "reply": "dist-files/README.txt をマークダウンの dist-files/README.md にし（dist.ps1 と文書の参照も直した）、この表のリンクも README.md にした。アプリの zip には docair.exe と README.md が入る"
+    },
+    {
+      "id": "c-006",
+      "body": "デスクトップ版よりこっちを先に",
+      "quote": null,
+      "status": "applied",
+      "created": "2026-12-16T08:25:04.022Z",
+      "anchor": {
+        "hash": "0c26036b47",
+        "index": 11,
+        "type": "heading",
+        "path": [
+          "docair（ドックエア）",
+          "使い方"
+        ],
+        "prevHash": "a904984aff",
+        "nextHash": "b5f6cbf00d",
+        "content": "Claude Code のプラグインとして"
+      },
+      "reply": "「Claude Code のプラグインとして」をデスクトップ版アプリの前に移し、使い方の表もプラグインを先にした"
+    }
+  ]
+}
