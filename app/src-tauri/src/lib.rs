@@ -523,7 +523,7 @@ fn start_watch(app: &AppHandle, tab: &str, root: &Path, kind: Kind, doc: Option<
     Ok(w)
 }
 
-/// 「すべて表示」のツリーに出る場所か（'.' 始まり・node_modules・review の下は出ない）
+/// 「すべて表示」のツリーに出る場所か（node_modules・.git・.review の下は出ない）
 fn shown_in_all(root: &Path, p: &Path) -> bool {
     match files::to_rel(root, p) {
         Some(rel) if !rel.is_empty() => rel.split('/').all(|s| !files::skipped_all(s)),

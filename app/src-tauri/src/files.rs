@@ -10,11 +10,11 @@ pub fn skipped(name: &str) -> bool {
     name.starts_with('.') || SKIP.contains(&name)
 }
 
-/// 「すべて表示」のときに走査しないフォルダ。'.' で始まるもの（.git・.review など）も常に飛ばす
-pub const SKIP_ALL: [&str; 2] = ["node_modules", "review"];
+/// 「すべて表示」のときに走査しないフォルダ。ほかの '.' で始まるもの（.env・.claude など）は出す
+pub const SKIP_ALL: [&str; 3] = ["node_modules", ".git", ".review"];
 
 pub fn skipped_all(name: &str) -> bool {
-    name.starts_with('.') || SKIP_ALL.contains(&name)
+    SKIP_ALL.contains(&name)
 }
 
 /// 「すべて表示」で一覧に出す上限（core/review-store.js の LIST_LIMIT と同じ）
@@ -378,17 +378,17 @@ mod tests {
     fn list_all_includes_others_and_empty_dirs() {
         let root = std::env::temp_dir().join(format!("mdr-all-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        for d in ["src", "empty/inner", ".git/objects", "node_modules/x", "only-dot"] {
+        for d in ["src", "empty/inner", ".git/objects", ".review", "node_modules/x", "only-dot", "review"] {
             std::fs::create_dir_all(root.join(d)).unwrap();
         }
-        for f in ["a.md", "src/x.js", "tool.exe", ".env", ".git/objects/o", "node_modules/x/i.js", "only-dot/.keep"] {
+        for f in ["a.md", "src/x.js", "tool.exe", ".env", ".git/objects/o", ".review/a.comments.json", "node_modules/x/i.js", "only-dot/.keep", "review/a.comments.json"] {
             std::fs::write(root.join(f), "x").unwrap();
         }
         let mut l = list_all(&root);
         l.files.sort();
         l.dirs.sort();
-        assert_eq!(l.files, vec!["a.md", "src/x.js", "tool.exe"]);
-        assert_eq!(l.dirs, vec!["empty/inner", "only-dot"]);
+        assert_eq!(l.files, vec![".env", "a.md", "only-dot/.keep", "review/a.comments.json", "src/x.js", "tool.exe"]);
+        assert_eq!(l.dirs, vec!["empty/inner"]);
         assert!(!l.truncated);
         assert_eq!(list_md(&root), vec!["a.md"]);
         let _ = std::fs::remove_dir_all(&root);

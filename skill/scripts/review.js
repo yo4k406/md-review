@@ -113,8 +113,8 @@ function listDocs() {
   return out.sort((a, b) => a.localeCompare(b, 'ja'));
 }
 
-/* 「すべて表示」で見ないフォルダ。'.' で始まるもの（.git・.review など）も常に飛ばす（アプリの files.rs と同じ） */
-const SKIP_ALL = new Set(['node_modules', 'review']);
+/* 「すべて表示」で見ないフォルダ。ほかの '.' で始まるもの（.env・.claude など）は出す（アプリの files.rs と同じ） */
+const SKIP_ALL = new Set(['node_modules', '.git', '.review']);
 
 /** 「すべて表示」の一覧。表に無いファイルと、空のフォルダ（出すものが1つも無いフォルダ）も集める */
 function listAll() {
@@ -126,7 +126,7 @@ function listAll() {
     try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return false; }
     for (const e of entries) {
       if (l.files.length + l.dirs.length >= LIST_LIMIT) { l.truncated = true; return true; }
-      if (e.name.startsWith('.') || SKIP_ALL.has(e.name)) continue;
+      if (SKIP_ALL.has(e.name)) continue;
       const full = path.join(dir, e.name);
       if (e.isDirectory()) {
         if (!walk(full)) l.dirs.push(rel(full));

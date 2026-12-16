@@ -5,7 +5,7 @@
  * ファイルの扱いは環境ごとに違うので、呼び出し側から io として受け取る。
  *   io.listDocs(all)                    → [rel] か { files: [rel], dirs: [rel], truncated }（並びは問わない。ここで並べる）
  *        all が偽なら表（core/kinds.js）にある拡張子だけ。真なら「すべて表示」：表に無いファイルと、空のフォルダ（dirs）も
- *        （見ないフォルダは node_modules・review と '.' 始まり。件数は LIST_LIMIT まで。超えたら truncated）
+ *        （見ないフォルダは node_modules・.git・.review。件数は LIST_LIMIT まで。超えたら truncated）
  *   io.readMd(rel)                      → { text, mtime }（MD とテキスト。画像と Office などは読まない）
  *   io.readComments(rels)               → [{ rel, text, mtime }]（指摘ファイルがあるものだけ）
  *   io.writeComments(rel, text, expect) → { ok, mtime }

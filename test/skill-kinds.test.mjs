@@ -92,6 +92,12 @@ test('skill: node_modules なしで、scripts/vendor/ の marked と mermaid を
   fs.mkdirSync(path.join(dir, 'empty'), { recursive: true });
   fs.writeFileSync(path.join(dir, 'a.md'), '# a\n\n```mermaid\ngraph TD; A-->B\n```\n');
   fs.writeFileSync(path.join(dir, 'tool kit.exe'), 'x');
+  // '.' で始まるものも出す。.git・.review・node_modules の中は出さない
+  fs.writeFileSync(path.join(dir, '.env'), 'x');
+  for (const d of ['.git', '.review', 'node_modules']) {
+    fs.mkdirSync(path.join(dir, d), { recursive: true });
+    fs.writeFileSync(path.join(dir, d, 'x.json'), '{}');
+  }
 
   const child = spawn(process.execPath, [path.join(skill, 'scripts', 'review.js'), dir, '5660', '--browser'], {
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -108,7 +114,7 @@ test('skill: node_modules なしで、scripts/vendor/ の marked と mermaid を
     assert.equal((await fetch(base + '/vendor/mermaid/mermaid.esm.min.mjs')).status, 200);
 
     const all = await (await fetch(base + '/api/docs?all=1')).json();
-    assert.deepEqual(all.docs.map((d) => [d.rel, d.kind]), [['a.md', 'md'], ['tool kit.exe', 'other']]);
+    assert.deepEqual(all.docs.map((d) => [d.rel, d.kind]), [['.env', 'other'], ['a.md', 'md'], ['tool kit.exe', 'other']]);
     assert.deepEqual(all.dirs, ['empty']);
     assert.equal((await fetch(base + '/api/reveal?doc=' + encodeURIComponent('tool kit.exe'), { method: 'POST' })).status, 200);
     await new Promise((r) => setTimeout(r, 100));
