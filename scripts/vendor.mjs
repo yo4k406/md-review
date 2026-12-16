@@ -1,5 +1,5 @@
 // 画面で使う外部ライブラリ（marked・mermaid）のうち、配るファイルだけをコピーする。
-// アプリ（build-front.mjs → app/dist/vendor/）とスキル（publish-skill.mjs → scripts/vendor/）で同じものを使う。
+// アプリ（build-front.mjs → app/dist/vendor/）とスキル（build-skill.mjs → scripts/vendor/）で同じものを使う。
 //
 //   marked  → <to>/marked.esm.js
 //   mermaid → <to>/mermaid/（ESM 版の本体とチャンクだけ。source map は入れない）

@@ -1,4 +1,4 @@
-//! `md-review.exe --wait <フォルダかファイル>`：コマンドから開くための入り口（Claude Code のスキルが使う。Node は要らない）。
+//! `docair.exe --wait <フォルダかファイル>`：コマンドから開くための入り口（Claude Code のスキルが使う。Node は要らない）。
 //!
 //! ウィンドウは出さず、次のことをして終了コードで結果を返す（文面はもとのスキルの review.js と同じ）。
 //!   0 … 開けた（アプリのタブで開いた。Office などは既定のアプリで開いた）
@@ -71,7 +71,7 @@ pub fn run(args: &[String]) -> i32 {
         }
     }
 
-    let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("md-review.exe"));
+    let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("docair.exe"));
     if let Err(e) = spawn_app(&exe, &abs) {
         eprintln!("アプリを起動できません: {e}");
         return 1;
@@ -95,9 +95,9 @@ pub fn run(args: &[String]) -> i32 {
     2
 }
 
-/// 既定のアプリで開く。MD_REVIEW_NO_OPEN があれば開かずに記録だけ出す（テスト用）
+/// 既定のアプリで開く。DOCAIR_NO_OPEN があれば開かずに記録だけ出す（テスト用）
 fn open_default(abs: &Path) -> std::io::Result<()> {
-    if std::env::var_os("MD_REVIEW_NO_OPEN").is_some() {
+    if std::env::var_os("DOCAIR_NO_OPEN").is_some() {
         println!("[既定のアプリで開く] {}", abs.display());
         return Ok(());
     }

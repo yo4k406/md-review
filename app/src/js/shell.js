@@ -177,7 +177,7 @@ function activate(id) {
   $('#open-parent').hidden = t.kind !== 'file';
   t.el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   if (t.frame) t.frame.contentWindow?.focus();
-  const title = t.kind === 'start' ? 'md-review' : `${t.name} — md-review`;
+  const title = t.kind === 'start' ? 'docair' : `${t.name} — docair`;
   document.title = title;
   win.setTitle(title).catch(() => {});
   saveSession();
@@ -231,7 +231,7 @@ function setBadge(t, n) {
 function hasDrafts(t) {
   if (!t.rust) return false;
   try {
-    return Object.values(JSON.parse(sessionStorage.getItem(`t${t.rust}:mdreview.drafts`) || '{}')).some(Boolean);
+    return Object.values(JSON.parse(sessionStorage.getItem(`t${t.rust}:docair.drafts`) || '{}')).some(Boolean);
   } catch {
     return false;
   }
@@ -242,7 +242,7 @@ async function closeTab(id) {
   if (!t) return;
   if (hasDrafts(t)) {
     const ok = await dialog.ask(`「${t.name}」に書きかけの指摘があります。閉じると消えます。閉じますか？`, {
-      title: 'md-review', kind: 'warning', okLabel: '閉じる', cancelLabel: 'やめる',
+      title: 'docair', kind: 'warning', okLabel: '閉じる', cancelLabel: 'やめる',
     });
     if (!ok) return;
   }
@@ -252,7 +252,7 @@ async function closeTab(id) {
   t.frame?.remove();
   if (t.rust) {
     stores.delete(t.rust);
-    sessionStorage.removeItem(`t${t.rust}:mdreview.drafts`); // 書きかけはタブと一緒に捨てる
+    sessionStorage.removeItem(`t${t.rust}:docair.drafts`); // 書きかけはタブと一緒に捨てる
     await invoke('close_target', { tab: t.rust }).catch(console.error);
   }
   if (!tabs.length) return newStartTab();
@@ -267,7 +267,7 @@ win.onCloseRequested(async (ev) => {
   if (dirty.length) {
     const ok = await dialog.ask(
       `書きかけの指摘があります（${dirty.map((t) => t.name).join('、')}）。終了すると消えます。終了しますか？`,
-      { title: 'md-review', kind: 'warning', okLabel: '終了する', cancelLabel: 'やめる' }
+      { title: 'docair', kind: 'warning', okLabel: '終了する', cancelLabel: 'やめる' }
     );
     if (!ok) return ev.preventDefault();
   }
@@ -306,7 +306,9 @@ function openSettings() {
   $('#set-recent-count').textContent = `${s.recent.length} 件`;
   $('#set-recent-clear').disabled = !s.recent.length;
   $('#set-data-dir').textContent = settings.info.dataDir;
-  $('#set-data-note').textContent = settings.info.fallback
+  $('#set-data-note').textContent = settings.info.plugin
+    ? 'Claude Code のプラグインとして入っているので、こちらに保存しています（プラグインを更新しても消えません）。'
+    : settings.info.fallback
     ? 'exe と同じフォルダに書き込めないため、こちらに保存しています。'
     : '設定と WebView2 のキャッシュを、exe と同じフォルダに置いています。exe と一緒に移動・削除できます。';
   $('#settings').showModal();

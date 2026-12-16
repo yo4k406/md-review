@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<title>md-review</title>
+<title>docair</title>
 <script>
   // レビュー画面（iframe の中）から /?doc=... のリンクで来たときは、レビュー画面へ回す。
   // 画面の JS はスキルと同じものを使っており、別ファイルへのリンクは /?doc= の形で出てくる。
@@ -34,7 +34,6 @@
       <select id="set-ai-model">
         <option value="sonnet">Sonnet（速い・既定）</option>
         <option value="opus">Opus（じっくり）</option>
-        <option value="user">Claude Code の設定に従う</option>
       </select>
     </label>
     <p class="note">アプリから起動する Claude のモデルです。ふだん使っている Claude Code の設定は変えません。</p>
@@ -49,7 +48,7 @@
 <div id="stage">
   <main id="start" hidden>
     <div class="start-box">
-      <h1>md-review</h1>
+      <h1>docair</h1>
       <p>マークダウンを開いて、段落ごとに指摘を書き込めます。</p>
       <div class="start-actions">
         <button id="start-dir" class="primary">フォルダを開く</button>

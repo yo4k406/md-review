@@ -194,7 +194,7 @@ test('store: 「すべて表示」では表に無いファイルと空のフォ�
   assert.deepEqual(revealed, ['tool.exe']);
 });
 
-test('publish-skill: node_modules を持たず、marked と mermaid は scripts/vendor/ に入る', async () => {
+test('build-skill: node_modules を持たず、marked と mermaid は scripts/vendor/ に入る', async () => {
   const fs = await import('node:fs');
   const path = await import('node:path');
   const { execFileSync } = await import('node:child_process');
@@ -205,7 +205,7 @@ test('publish-skill: node_modules を持たず、marked と mermaid は scripts/
   fs.writeFileSync(path.join(dest, 'package.json'), '{}');
   fs.writeFileSync(path.join(dest, 'package-lock.json'), '{}');
   const repo = path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/(\w:)/, '$1')), '..');
-  execFileSync(process.execPath, [path.join(repo, 'scripts', 'publish-skill.mjs'), '--dest', dest, '--no-exe'], { stdio: 'ignore' });
+  execFileSync(process.execPath, [path.join(repo, 'scripts', 'build-skill.mjs'), '--dest', dest, '--no-exe'], { stdio: 'ignore' });
   for (const p of ['node_modules', 'package.json', 'package-lock.json']) assert.ok(!fs.existsSync(path.join(dest, p)), p);
   assert.ok(fs.existsSync(path.join(dest, 'scripts', 'vendor', 'marked.esm.js')));
   assert.ok(fs.existsSync(path.join(dest, 'scripts', 'vendor', 'mermaid', 'mermaid.esm.min.mjs')));

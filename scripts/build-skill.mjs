@@ -1,20 +1,18 @@
-// md-review スキルを、このリポジトリからスキルフォルダへ発行する。
-// スキルのソースはすべてこのリポジトリが正。スキルフォルダのファイルは手で直さないこと。
+// docair プラグインの review スキル（<プラグイン>/skills/review/）の中身を、指定したフォルダに組み立てる。
+// build-plugin.mjs とテストから呼ぶ（スキルだけを ~/.claude/skills/ に発行する使い方はやめた。下見と要約のエージェントが入らないため）。
 //
-//   node scripts/publish-skill.mjs [--dest <フォルダ>] [--no-exe]
+//   node scripts/build-skill.mjs --dest <フォルダ> [--no-exe]
 //
 //   skill/SKILL.md          → <dest>/SKILL.md
 //   skill/scripts/*         → <dest>/scripts/
 //   core/*.js・core/*.md     → <dest>/scripts/core/（.md は下見の観点の既定の一覧 viewpoints.md）
 //   marked・mermaid         → <dest>/scripts/vendor/（scripts/vendor.mjs。アプリと同じもの）
 //   ui/*                    → <dest>/templates/
-//   release の md-review.exe → <dest>/bin/md-review.exe（あれば。--no-exe で飛ばす）
+//   release の docair.exe → <dest>/bin/docair.exe（あれば。--no-exe で飛ばす）
 //
-// 既定の発行先は ~/.claude/skills/md-review。発行したもの（SKILL.md・scripts/・templates/・bin/md-review.exe）は
-// いったん消してから置き直す。bin/md-review-data/（アプリの設定）には触らない。
-// スキルは node_modules なしで動く（気軽に人に渡せるように）。発行先に node_modules/・package*.json が残っていれば消す。
+// 組み立てたもの（SKILL.md・scripts/・templates/・bin/docair.exe）は、いったん消してから置き直す。
+// スキルは node_modules なしで動く。組み立て先に node_modules/・package*.json が残っていれば消す。
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { copyVendor } from './vendor.mjs';
@@ -23,29 +21,33 @@ const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
 const opt = (name) => args.includes(name);
 const di = args.indexOf('--dest');
-const dest = path.resolve(di >= 0 ? args[di + 1] : path.join(os.homedir(), '.claude', 'skills', 'md-review'));
+if (di < 0 || !args[di + 1]) {
+  console.error('組み立て先を --dest <フォルダ> で指定してください。');
+  process.exit(1);
+}
+const dest = path.resolve(args[di + 1]);
 
 const src = {
   skill: path.join(repo, 'skill'),
   core: path.join(repo, 'core'),
   ui: path.join(repo, 'ui'),
-  exe: path.join(repo, 'app', 'src-tauri', 'target', 'release', 'md-review.exe'),
+  exe: path.join(repo, 'app', 'src-tauri', 'target', 'release', 'docair.exe'),
 };
 
 fs.mkdirSync(dest, { recursive: true });
 const withExe = !opt('--no-exe') && fs.existsSync(src.exe);
 // アプリが起動中だと exe を上書きできない。途中で止まるとスキルが欠けた状態になるので、何も消さないうちに確かめる
-const destExe = path.join(dest, 'bin', 'md-review.exe');
+const destExe = path.join(dest, 'bin', 'docair.exe');
 if (withExe && fs.existsSync(destExe)) {
   try {
     fs.closeSync(fs.openSync(destExe, 'r+'));
   } catch (e) {
-    console.error(`発行をやめました: ${destExe} が使用中です（${e.code}）。md-review アプリを閉じてから、もう一度実行してください。`);
+    console.error(`発行をやめました: ${destExe} が使用中です（${e.code}）。docair アプリを閉じてから、もう一度実行してください。`);
     console.error('exe を入れずに発行するなら --no-exe を付けてください。');
     process.exit(1);
   }
 }
-for (const p of ['SKILL.md', 'scripts', 'templates', ...(withExe ? [path.join('bin', 'md-review.exe')] : [])]) {
+for (const p of ['SKILL.md', 'scripts', 'templates', ...(withExe ? [path.join('bin', 'docair.exe')] : [])]) {
   fs.rmSync(path.join(dest, p), { recursive: true, force: true });
 }
 // 以前の発行で入れた node_modules と package*.json は、もう使わないので消す
@@ -77,7 +79,7 @@ for (const d of ['core', 'vendor']) {
 if (opt('--no-exe')) {
   console.log('exe: 飛ばしました（--no-exe）');
 } else if (fs.existsSync(src.exe)) {
-  put(src.exe, path.join(dest, 'bin', 'md-review.exe'));
+  put(src.exe, path.join(dest, 'bin', 'docair.exe'));
 } else {
   console.log('exe: release ビルドがないので飛ばしました（npm run dist で作れます）');
 }

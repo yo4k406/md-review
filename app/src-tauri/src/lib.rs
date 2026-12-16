@@ -1,4 +1,4 @@
-//! md-review デスクトップ版の Rust 側。
+//! docair デスクトップ版の Rust 側。
 //! 受け持つのはファイルまわりだけ（走査・読み書き・監視・ロック・画像配信・外部で開く）。
 //! ブロック分割・指摘の紐づけ・描画は画面側の JS（core/）が行う。スキルと実装を1本にするため。
 
@@ -186,9 +186,9 @@ fn find_claude() -> Option<String> {
 
 /// タブの root で Claude Code を起動し、終わるまで待つ（async: 待つ間も画面は動く）
 #[tauri::command(async)]
-fn run_claude(state: State<AppState>, runs: State<claude::Runs>, tab: String, prompt: String, deny: Vec<String>, model: Option<String>, office: Option<bool>) -> Result<claude::RunResult, String> {
+fn run_claude(state: State<AppState>, runs: State<claude::Runs>, tab: String, prompt: String, deny: Vec<String>, agent: Option<String>, model: Option<String>, office: Option<bool>) -> Result<claude::RunResult, String> {
     let (root, _, _) = state.target(&tab)?;
-    runs.run(&tab, &root, &prompt, &deny, model.as_deref(), office.unwrap_or(false))
+    runs.run(&tab, &root, &prompt, &deny, agent.as_deref(), model.as_deref(), office.unwrap_or(false))
 }
 
 #[tauri::command]
@@ -425,6 +425,7 @@ struct SettingsFile {
     text: Option<String>,
     data_dir: String,
     fallback: bool,
+    plugin: bool,
 }
 
 #[tauri::command]
@@ -434,6 +435,7 @@ fn get_settings(s: State<Settings>) -> SettingsFile {
         text: std::fs::read_to_string(s.dir.path.join("settings.json")).ok(),
         data_dir: s.dir.path.to_string_lossy().into_owned(),
         fallback: s.dir.fallback,
+        plugin: s.dir.plugin,
     }
 }
 
@@ -625,7 +627,7 @@ const WEBVIEW2_URL: &str = "https://developer.microsoft.com/microsoft-edge/webvi
 fn fatal(text: &str, webview2: bool) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, IDOK, MB_ICONERROR, MB_OK, MB_OKCANCEL};
     let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
-    let (text, title) = (wide(text), wide("md-review"));
+    let (text, title) = (wide(text), wide("docair"));
     let flags = if webview2 { MB_OKCANCEL } else { MB_OK } | MB_ICONERROR;
     let r = unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), flags) };
     if webview2 && r == IDOK {
@@ -635,7 +637,7 @@ fn fatal(text: &str, webview2: bool) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // コマンドから開く（md-review.exe --wait <対象>）。ウィンドウは出さず、結果を終了コードで返す
+    // コマンドから開く（docair.exe --wait <対象>）。ウィンドウは出さず、結果を終了コードで返す
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == cli::FLAG) {
         std::process::exit(cli::run(&args));
@@ -681,7 +683,7 @@ pub fn run() {
         // ウィンドウは設定ファイルではなくここで作る。WebView2 のデータの置き場所と起動引数を指定するため
         .setup(move |app| {
             let built = tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::default())
-                .title("md-review")
+                .title("docair")
                 .inner_size(1400.0, 900.0)
                 .min_inner_size(720.0, 480.0)
                 .data_directory(webview_dir.clone())

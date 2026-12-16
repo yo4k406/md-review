@@ -29,7 +29,7 @@
   /* ---------- 書きかけの保持 ----------
    * 閉じても文面は捨てず、同じ場所で開き直したら戻す。
    * sessionStorage なのでタブを閉じれば消える（サーバを止めたら破棄でよい、という前提） */
-  const DRAFTS = 'mdreview.drafts';
+  const DRAFTS = 'docair.drafts';
   const keyOf = (blockIndex, quote) => [DOC, blockIndex, quote || ''].join('\u0000');
   const readDrafts = () => { try { return JSON.parse(sessionStorage.getItem(DRAFTS) || '{}'); } catch { return {}; } };
   function writeDraft(id, text) {
@@ -49,8 +49,8 @@
 
   /* 指摘の編集。書きかけは同じ下書き置き場に、編集中のカードは別キーに控え、
    * 外部変更で画面が読み直されても同じカードの入力欄に戻す */
-  const EDITING = 'mdreview.editing';
-  const COMPOSER = 'mdreview.composer';
+  const EDITING = 'docair.editing';
+  const COMPOSER = 'docair.composer';
   const editKey = (id) => [DOC, 'edit', id].join('\u0000');
   let editing = (() => {
     const [doc, id] = (sessionStorage.getItem(EDITING) || '').split('\u0000');
@@ -176,15 +176,15 @@
 
   /* ---------- AIの提案（仕様書 §14） ----------
    * 人の指摘とは別の欄に、色と「AI」のラベルの両方で出す。採用すると指摘になる（§14.4） */
-  const AI_OPEN = 'mdreview.aiOpen';
-  const AI_HIDE = 'mdreview.aiHide';
+  const AI_OPEN = 'docair.aiOpen';
+  const AI_HIDE = 'docair.aiHide';
   const aiBox = $('#ai-box');
   aiBox.open = localStorage.getItem(AI_OPEN) !== '0';
   aiBox.addEventListener('toggle', () => localStorage.setItem(AI_OPEN, aiBox.open ? '1' : '0'));
   let aiHidden = localStorage.getItem(AI_HIDE) === '1';
   let aiFilter = 'proposed';
   /** 開いている採用・却下の入力欄 { id, kind: 'adopt' | 'reject' }。編集中の指摘と同じく、外部変更で描き直しても保つ */
-  const AI_MODE = 'mdreview.aiMode';
+  const AI_MODE = 'docair.aiMode';
   let aiMode = (() => {
     try { const m = JSON.parse(sessionStorage.getItem(AI_MODE) || 'null'); return m && m.doc === DOC ? m : null; } catch { return null; }
   })();
@@ -385,7 +385,7 @@
 
   /* ---------- 要約のタブ（仕様書 §14.6） ----------
    * 右パネルの上で「指摘」と「要約」を切り替える。要約は Claude Code が .review/<名前>.ai.json の summary に書く */
-  const SIDE_PANE = 'mdreview.sidePane';
+  const SIDE_PANE = 'docair.sidePane';
   let sidePane = localStorage.getItem(SIDE_PANE) === 'sum' ? 'sum' : 'cmts';
   let lastSumHtml = null;
 
@@ -453,7 +453,7 @@
    * アプリでは Claude Code を起動し（A）、起動できない環境では依頼文をコピーする（C）。どちらかはサーバが決める */
   let run = null;
   let runTimer = null;
-  const RUN_SEEN = 'mdreview.runSeen';
+  const RUN_SEEN = 'docair.runSeen';
   const runWhat = (r) => (r.kind === 'summary' ? '要約' : '下見');
   /** 下見の最中で、この画面の提案が書き換わるかもしれないか（採用・却下を止める） */
   function aiLocked() {
@@ -604,8 +604,8 @@
   /* ---------- ファイル一覧 ---------- */
   /* ---------- ファイルツリー ----------
    * 相対パスの一覧をフォルダの入れ子に組み替える。フォルダは既定で閉じる。 */
-  const openDirs = new Set(JSON.parse(localStorage.getItem('mdreview.openDirs') || '[]'));
-  const saveDirs = () => localStorage.setItem('mdreview.openDirs', JSON.stringify([...openDirs]));
+  const openDirs = new Set(JSON.parse(localStorage.getItem('docair.openDirs') || '[]'));
+  const saveDirs = () => localStorage.setItem('docair.openDirs', JSON.stringify([...openDirs]));
 
   // 今いるファイルの親は開いておく（閉じたままだと居場所が分からない）。
   // 以降は openDirs だけを見るので、ユーザーが畳んだら畳んだままになる
@@ -700,18 +700,18 @@
     // 狭い画面では一覧が本文に重なるので、選んだら畳んだ状態で開き直す
     if (innerWidth < 1000)
       $$('#doc-list .nav-item').forEach((a) =>
-        a.addEventListener('click', () => localStorage.setItem('mdreview.navHidden', '1'))
+        a.addEventListener('click', () => localStorage.setItem('docair.navHidden', '1'))
       );
   }
 
   let docsHtml = null; // 直前のツリーHTML。同じなら描き直さない（scrollTop が 0 に戻るため）
 
   /* 「すべて表示」：表に無い拡張子のファイルと空のフォルダも出す。アプリではフォルダごとに覚える */
-  let showAll = localStorage.getItem('mdreview.showAll') === '1';
+  let showAll = localStorage.getItem('docair.showAll') === '1';
   $('#show-all').checked = showAll;
   $('#show-all').addEventListener('change', (e) => {
     showAll = e.target.checked;
-    showAll ? localStorage.setItem('mdreview.showAll', '1') : localStorage.removeItem('mdreview.showAll');
+    showAll ? localStorage.setItem('docair.showAll', '1') : localStorage.removeItem('docair.showAll');
     pullDocs();
   });
 
@@ -753,12 +753,12 @@
 
   function togglePane(which, force) {
     const hidden = document.body.classList.toggle(which + '-hidden', force);
-    localStorage.setItem(`mdreview.${which}Hidden`, hidden ? '1' : '0');
+    localStorage.setItem(`docair.${which}Hidden`, hidden ? '1' : '0');
     syncHandles();
     return hidden;
   }
   for (const which of ['nav', 'side']) {
-    const pref = localStorage.getItem(`mdreview.${which}Hidden`);
+    const pref = localStorage.getItem(`docair.${which}Hidden`);
     if (pref === '1' || (pref === null && innerWidth < 1000)) document.body.classList.add(which + '-hidden');
   }
   syncHandles();
@@ -1032,7 +1032,7 @@
     document.documentElement.style.setProperty('--navw', w + 'px');
     return w;
   }
-  const savedW = Number(localStorage.getItem('mdreview.navW'));
+  const savedW = Number(localStorage.getItem('docair.navW'));
   if (savedW) applyNavW(savedW);
 
   $('#nav-resizer').addEventListener('mousedown', (e) => {
@@ -1044,13 +1044,13 @@
       document.body.classList.remove('resizing');
       removeEventListener('mousemove', move);
       removeEventListener('mouseup', up);
-      if (w) localStorage.setItem('mdreview.navW', String(w));
+      if (w) localStorage.setItem('docair.navW', String(w));
     };
     addEventListener('mousemove', move);
     addEventListener('mouseup', up);
   });
   $('#nav-resizer').addEventListener('dblclick', () => {
-    localStorage.setItem('mdreview.navW', String(applyNavW(NAVW)));
+    localStorage.setItem('docair.navW', String(applyNavW(NAVW)));
   });
 
   /* ---------- 右パネル（指摘・要約）の幅（左端をドラッグ） ----------
@@ -1062,7 +1062,7 @@
     document.documentElement.style.setProperty('--sidew', w + 'px');
     return w;
   }
-  const savedSide = Number(localStorage.getItem('mdreview.sideW'));
+  const savedSide = Number(localStorage.getItem('docair.sideW'));
   if (savedSide) applySideW(savedSide);
 
   $('#side-resizer').addEventListener('mousedown', (e) => {
@@ -1074,18 +1074,18 @@
       document.body.classList.remove('resizing-side');
       removeEventListener('mousemove', move);
       removeEventListener('mouseup', up);
-      if (w) localStorage.setItem('mdreview.sideW', String(w));
+      if (w) localStorage.setItem('docair.sideW', String(w));
     };
     addEventListener('mousemove', move);
     addEventListener('mouseup', up);
   });
   $('#side-resizer').addEventListener('dblclick', () => {
-    localStorage.setItem('mdreview.sideW', String(applySideW(SIDEW)));
+    localStorage.setItem('docair.sideW', String(applySideW(SIDEW)));
   });
 
   /* ---------- ツリーの高さ（見出し欄との境目をドラッグ） ----------
    * 既定は中身の分だけ（height: auto）。ドラッグするとその高さで固定する */
-  const treeH = Number(localStorage.getItem('mdreview.treeH'));
+  const treeH = Number(localStorage.getItem('docair.treeH'));
   if (treeH) document.documentElement.style.setProperty('--treeh', treeH + 'px');
 
   $('#nav-split').addEventListener('mousedown', (e) => {
@@ -1104,14 +1104,14 @@
       document.body.classList.remove('resizing-v');
       removeEventListener('mousemove', move);
       removeEventListener('mouseup', up);
-      if (h) localStorage.setItem('mdreview.treeH', String(h));
+      if (h) localStorage.setItem('docair.treeH', String(h));
     };
     addEventListener('mousemove', move);
     addEventListener('mouseup', up);
   });
   $('#nav-split').addEventListener('dblclick', () => {
     document.documentElement.style.removeProperty('--treeh'); // 中身の分だけに戻す
-    localStorage.removeItem('mdreview.treeH');
+    localStorage.removeItem('docair.treeH');
   });
 
   /* ---------- 見出しナビ ---------- */

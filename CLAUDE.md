@@ -1,12 +1,16 @@
-# md-review — Claude の作業ルール
+# docair — Claude の作業ルール
+
+docair（ドックエア。以前の名前は md-review）。リポジトリとフォルダの名前は md-review のまま。
 
 手順の詳細は [README.md](README.md)、振る舞いと設計判断は [docs/仕様書.md](docs/仕様書.md)、
 進み具合と課題は [docs/ロードマップ.md](docs/ロードマップ.md) を見る。
 
 ## 直す場所
 
-- スキル（`~/.claude/skills/md-review`）のファイルは**直接直さない**。ソースはすべてこのリポジトリにある
-  - スキルの説明 → `skill/SKILL.md`、ブラウザ版 → `skill/scripts/review.js`
+- 入れたプラグイン（`release/marketplace/docair/`・`~/.claude/plugins/cache/docair-local/…`）のファイルは**直接直さない**。ソースはすべてこのリポジトリにある
+  - 人が使うスキル `docair:review` → `skill/SKILL.md`、ブラウザ版 → `skill/scripts/review.js`
+  - 下見係・要約係のエージェント `docair:precheck`・`docair:summary` → `agents/precheck.md`・`agents/summary.md`、両方に入る共通の決まり → `agents/_common.md`
+    （組み立てのときに `{{common}}`・`{{viewpoints}}` を書き込む。既定の観点は `core/viewpoints.md`）
   - 画面 → `ui/`、ブロック分割・指摘の管理・描画 → `core/`（アプリとブラウザ版で共通）
   - アプリの画面側 → `app/src/`、Rust 側 → `app/src-tauri/src/`
 - 種類の表（拡張子）は `core/kinds.js` と `app/src-tauri/src/files.rs` の2か所にある。片方だけ直さない
@@ -15,29 +19,29 @@
 
 1. テスト: `npm test`（Rust を直したら `cd app/src-tauri; cargo test --lib` も）
 2. 動作確認（下の「確認のしかた」）
-3. アプリの作り直し: `npm run dist`（`ui/`・`core/`・`app/` を直したとき。スキル用の zip もここで作られる）
-4. スキルへの発行: `npm run publish-skill`（`dist` の**後に**。release の exe を `bin/` に入れるため）
-5. 文書をそろえる: 振る舞いを変えたら仕様書、使い方を変えたら `skill/SKILL.md`、手順を変えたら README、
+3. アプリの作り直し: `npm run dist`（`ui/`・`core/`・`app/`・`skill/`・`agents/` を直したとき。**必ず実行する**。アプリの zip・プラグイン `release/marketplace/`・組織に上げる用のプラグインの zip `release/docair-plugin-<版>.zip` がここで作られる。最後に `== done: release\docair-plugin-<版>.zip` が出たことを確かめる）
+4. プラグインとして入れ直す: `npm run publish-plugin`（`dist` の**後に**）
+5. 文書をそろえる: 振る舞いを変えたら仕様書、使い方を変えたら `skill/SKILL.md`（下見・要約の作法なら `agents/`）、手順を変えたら README、
    課題が片付いた・増えたらロードマップ
 
-`npm run dist` は、起動中の md-review アプリがあると exe を上書きできずに失敗する。
+`npm run dist` は、起動中の docair アプリ（とくに `release/marketplace` の中の exe）があると exe を上書きできずに失敗する。
 **ユーザーのアプリを閉じるときは、先に聞く**（閉じると、開いているタブがすべて閉じる）。
 
 ## 確認のしかた
 
 - **ユーザーの実データでは試さない。** scratchpad にフォルダを作るかコピーして使う
-- 既定のアプリ（Excel など）を開かせない: 環境変数 `MD_REVIEW_NO_OPEN=1`
+- 既定のアプリ（Excel など）を開かせない: 環境変数 `DOCAIR_NO_OPEN=1`
 - アプリは1つしか起動できない。ユーザーのアプリが起動中だと、確認用に起動したものはそちらのタブに渡ってしまう。
-  起動前に `Get-Process md-review` で確かめ、起動中なら閉じてよいか聞く
+  起動前に `Get-Process docair` で確かめ、起動中なら閉じてよいか聞く
 - アプリの中を調べるとき: `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=<番号>` を付けて起動し、
   `CDP_PORT=<番号> node scripts/cdp.mjs eval "<式>"`
-- ユーザーの設定（`bin/md-review-data/`、アプリの設定ファイル）を変えない。確認で書いてしまったら元に戻す
+- ユーザーの設定（`%LOCALAPPDATA%\docair\`、exe の隣の `docair-data\`）を変えない。確かめるときは `LOCALAPPDATA` を scratchpad に向けて起動する。確認で書いてしまったら元に戻す
 - 確認で起動したアプリやサーバは、自分で止める
 
 ## 版の上げ方
 
 版は `app/src-tauri/tauri.conf.json` と `app/src-tauri/Cargo.toml` の `version`（`1.2.3` の形）。
-**2つを必ずそろえる。** 配布物の名前（`release/md-review-app-<版>`）にもこの版が付く。
+**2つを必ずそろえる。** 配布物の名前（`release/docair-app-<版>`・`release/docair-plugin-<版>.zip`）にもこの版が付く。
 
 | 変更 | 上げ方 | 例 |
 |---|---|---|

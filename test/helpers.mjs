@@ -15,7 +15,7 @@ export const NEW_SKILL = process.env.MDR_NEW_SKILL || stageSkill();
 
 function stageSkill() {
   const stage = path.join(here, '..', '.skill-stage');
-  execFileSync(process.execPath, [path.join(here, '..', 'scripts', 'publish-skill.mjs'), '--dest', stage, '--no-exe'], { stdio: 'ignore' });
+  execFileSync(process.execPath, [path.join(here, '..', 'scripts', 'build-skill.mjs'), '--dest', stage, '--no-exe'], { stdio: 'ignore' });
   return stage;
 }
 

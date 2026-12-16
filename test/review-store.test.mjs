@@ -402,10 +402,10 @@ test('review-store: 下見の観点の一覧。root の .review/観点.md があ
   // コピーのときは依頼文を返す（時刻は入れない）。範囲が「このファイル」なら、フォルダの観点は入れない
   [st, r] = await api(s, '/api/ai/run' + q, 'POST', JSON.stringify({ kind: 'review', scope: 'file', viewpoints: ['チームの観点'] }));
   assert.equal(r.mode, 'copy');
-  assert.match(r.text, /^md-review で R[\\/]a\.md を下見して/);
+  assert.match(r.text, /^docair で R[\\/]a\.md を下見して。（docair:precheck エージェントに任せること）/);
   assert.doesNotMatch(r.text, /チームの観点|今の時刻/);
   [, r] = await api(s, '/api/ai/run' + q, 'POST', JSON.stringify({ kind: 'review', scope: 'folder', viewpoints: ['チームの観点'], extra: '新人目線で' }));
-  assert.match(r.text, /^md-review で R を下見して/);
+  assert.match(r.text, /^docair で R を下見して/);
   assert.match(r.text, /## チームの観点\nうちの決まり/);
   assert.match(r.text, /ほかに見てほしいこと: 新人目線で/);
 });
@@ -450,7 +450,8 @@ test('review-store: アプリから Claude Code を起動する。動いてい�
 
   // 取り消し
   await api(s, '/api/ai/run' + q, 'POST', JSON.stringify({ kind: 'summary' }));
-  assert.match(calls[1].prompt, /を要約して。md-review スキルの「要約の作法」/);
+  assert.match(calls[1].prompt, /を要約して。\n/, 'アプリから起動するときは作法を書かない（エージェントが持つ）');
+  assert.doesNotMatch(calls[1].prompt, /スキル|エージェントに任せる/);
   [st] = await api(s, '/api/ai/cancel', 'POST');
   assert.equal(st, 200);
   await new Promise((res) => setTimeout(res, 20));
@@ -496,7 +497,7 @@ test('review-store: Office の要約だけ Bash を使わせ、元のファイ�
   f.io.runClaude = async (...args) => {
     calls.push(args);
     if (touch) f.writeMd(touch, '');
-    f.writeAi(args[0].match(/md-review で R[\\/](\S+) を/)[1], { summary: { body: '- 要約', created: new Date().toISOString() } });
+    f.writeAi(args[0].match(/docair で R[\\/](\S+) を/)[1], { summary: { body: '- 要約', created: new Date().toISOString() } });
     return { ok: true };
   };
   const s = make(f);
@@ -507,21 +508,21 @@ test('review-store: Office の要約だけ Bash を使わせ、元のファイ�
   assert.equal(await sumOf('d.png'), false);
   assert.equal((await api(s, '/api/ai/run?doc=d.png', 'POST', JSON.stringify({ kind: 'summary' })))[0], 400);
 
-  // MD の要約: 引数は今までどおり2つ（Bash なし）。依頼文に Bash の行は無い
+  // MD の要約: 要約係のエージェントで、Bash なし。依頼文に Bash の行は無い
   await api(s, '/api/ai/run' + q, 'POST', JSON.stringify({ kind: 'summary' }));
   await wait();
-  assert.equal(calls[0].length, 2);
+  assert.deepEqual(calls[0][2], { agent: 'summary', office: false });
   assert.doesNotMatch(calls[0][0], /Bash/);
 
   // PDF の要約: Read で読めるので Bash なし
   await api(s, '/api/ai/run?doc=c.pdf', 'POST', JSON.stringify({ kind: 'summary' }));
   await wait();
-  assert.equal(calls[1].length, 2);
+  assert.deepEqual(calls[1][2], { agent: 'summary', office: false });
 
   // Office の要約: Bash を使う。元のファイルが変わらなければ srcChanged は無い
   await api(s, '/api/ai/run?doc=b.docx', 'POST', JSON.stringify({ kind: 'summary' }));
   await wait();
-  assert.deepEqual(calls[2][2], { office: true });
+  assert.deepEqual(calls[2][2], { agent: 'summary', office: true });
   assert.match(calls[2][0], /Bash（python か powershell）で中身の文字を取り出して読む/);
   let [, r] = await api(s, '/api/state?doc=b.docx');
   assert.equal(r.run.state, 'done');
@@ -536,11 +537,11 @@ test('review-store: Office の要約だけ Bash を使わせ、元のファイ�
   [, r] = await api(s, '/api/state?doc=b.docx');
   assert.equal(r.run.srcChanged, true);
 
-  // 下見は Office でも Bash なし（今までどおり）
+  // 下見は下見係のエージェントで、Bash なし（今までどおり）
   touch = null;
   await api(s, '/api/ai/run' + q, 'POST', JSON.stringify({ kind: 'review', viewpoints: [] }));
   await wait();
-  assert.equal(calls.at(-1).length, 2);
+  assert.deepEqual(calls.at(-1)[2], { agent: 'precheck', office: false });
 });
 
 test('review-store: 開いたフォルダ全体への指摘（空の名前）。件数・採用・1ファイルのときは無い', async () => {

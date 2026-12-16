@@ -46,16 +46,19 @@ export function parseViewpoints(md) {
  * @param {'file'|'folder'} [o.scope] 下見の範囲
  * @param {{name:string, body:string}[]} [o.viewpoints] 選んだ観点
  * @param {string} [o.extra] ほかに見てほしいこと（自由記入）
+ * 作法（下見・要約のしかた）はプラグインのエージェント docair:precheck・docair:summary が持つので、依頼文には書かない。
+ * アプリから起動するときはそのエージェントとして起動する。コピー（Claude Code のチャットに貼る）のときは、エージェントに任せるよう書き添える
  * @param {boolean} [o.office] Office ファイルの要約（アプリから起動するときだけ Bash を使わせる）
  * @param {string} [o.now] アプリから起動するときの今の時刻（ISO）。起動した Claude は Bash を使えず時刻を調べられないため。コピーのときは付けない
  */
 export function buildRequest(o) {
   const lines = [];
+  const via = (agent) => (o.now ? '' : `（docair:${agent} エージェントに任せること）`);
   if (o.kind === 'summary') {
-    lines.push(`md-review で ${o.target} を要約して。md-review スキルの「要約の作法」に従うこと。`);
+    lines.push(`docair で ${o.target} を要約して。${via('summary')}`);
   } else {
     const vps = o.viewpoints || [];
-    lines.push(`md-review で ${o.target} を下見して。md-review スキルの「下見の作法」に従うこと。`);
+    lines.push(`docair で ${o.target} を下見して。${via('precheck')}`);
     lines.push(`範囲: ${o.scope === 'folder' ? 'フォルダ全体' : 'このファイルだけ'}`);
     lines.push(`観点: ${[`${FIXED_VIEWPOINT}（必ず）`, ...vps.map((v) => v.name)].join('、')}`);
     if (vps.length) {

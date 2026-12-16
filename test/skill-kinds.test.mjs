@@ -10,14 +10,14 @@ import { NEW_SKILL } from './helpers.mjs';
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'mdr-kinds-'));
 const lockOf = (root) =>
-  path.join(os.tmpdir(), `md-review-${crypto.createHash('sha1').update(root.toLowerCase()).digest('hex').slice(0, 10)}.lock`);
+  path.join(os.tmpdir(), `docair-${crypto.createHash('sha1').update(root.toLowerCase()).digest('hex').slice(0, 10)}.lock`);
 process.on('exit', () => fs.rmSync(TMP, { recursive: true, force: true }));
 
 function start(target, port) {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [path.join(NEW_SKILL, 'scripts', 'review.js'), target, String(port), '--browser'], {
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, MD_REVIEW_NO_OPEN: '1' }, // 本当に Word などを立ち上げない
+      env: { ...process.env, DOCAIR_NO_OPEN: '1' }, // 本当に Word などを立ち上げない
     });
     const out = { text: '' };
     const timer = setTimeout(() => { child.kill(); reject(new Error('起動しません: ' + out.text)); }, 15000);
@@ -69,7 +69,7 @@ test('skill: Word などを直接渡すと、既定のアプリで開いて終�
   fs.writeFileSync(f, 'x');
   const child = spawn(process.execPath, [path.join(NEW_SKILL, 'scripts', 'review.js'), f, '--browser'], {
     stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, MD_REVIEW_NO_OPEN: '1' },
+    env: { ...process.env, DOCAIR_NO_OPEN: '1' },
   });
   let text = '';
   child.stdout.on('data', (d) => (text += d));
@@ -84,7 +84,7 @@ test('skill: node_modules なしで、scripts/vendor/ の marked と mermaid を
   const proj = path.join(TMP, 'proj');
   fs.mkdirSync(path.join(proj, '.claude', 'skills'), { recursive: true });
   fs.writeFileSync(path.join(proj, 'package.json'), '{ "type": "module" }');
-  const skill = path.join(proj, '.claude', 'skills', 'md-review');
+  const skill = path.join(proj, '.claude', 'skills', 'docair');
   fs.cpSync(NEW_SKILL, skill, { recursive: true });
   assert.ok(!fs.existsSync(path.join(skill, 'node_modules')));
 
@@ -95,7 +95,7 @@ test('skill: node_modules なしで、scripts/vendor/ の marked と mermaid を
 
   const child = spawn(process.execPath, [path.join(skill, 'scripts', 'review.js'), dir, '5660', '--browser'], {
     stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, MD_REVIEW_NO_OPEN: '1' },
+    env: { ...process.env, DOCAIR_NO_OPEN: '1' },
   });
   const out = { text: '' };
   child.stdout.on('data', (d) => (out.text += d));

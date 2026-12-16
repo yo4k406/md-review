@@ -1,10 +1,11 @@
 ﻿# 配布用の zip を作る。
 #   1. 画面一式を app/dist に組み立てる（build-front.mjs）
 #   2. release ビルド（tauri build。インストーラは作らない）
-#   3. release/md-review-app-<版>/ に md-review.exe と README.txt を置き、release/md-review-app-<版>.zip にする
-#   4. 配る用のスキルフォルダ release/md-review-skill-<版>/md-review/ を作り、release/md-review-skill-<版>.zip にする
-#      （zip を展開すると md-review/ が出てくるので、そのまま ~/.claude/skills/ に置ける）
-#      （publish-skill.mjs で発行する。自分の設定 bin/md-review-data/ は入らない）
+#   3. release/docair-app-<版>/ に docair.exe と README.txt を置き、release/docair-app-<版>.zip にする
+#   4. Claude Code のプラグインを release/marketplace/ に組み立てる（build-plugin.mjs。手元のマーケットプレイスの形）
+#   5. プラグインの中身を release/docair-plugin-<版>.zip にする（claude.ai の組織のプラグインに「ファイルをアップロード」で上げる用。
+#      zip を開いたすぐ下に .claude-plugin/・skills/・agents/ が来る）
+#   （スキルだけの zip は作らない。スキルだけでは下見と要約のエージェントが入らないため）
 # 版は app/src-tauri/tauri.conf.json の version を使う。
 $ErrorActionPreference = 'Stop'
 $repo = Resolve-Path (Join-Path $PSScriptRoot '..')
@@ -16,7 +17,7 @@ if ((Test-Path $cargoBin) -and -not ($env:Path -split ';' -contains $cargoBin)) 
 
 $conf = Get-Content (Join-Path $repo 'app\src-tauri\tauri.conf.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 $version = $conf.version
-$name = "md-review-app-$version"
+$name = "docair-app-$version"
 
 function Invoke-Step([string]$label, [scriptblock]$block) {
   Write-Host "== $label"
@@ -30,7 +31,7 @@ $ErrorActionPreference = 'Continue'
 Invoke-Step 'tauri build' { npm run tauri -- build --no-bundle --ci }
 $ErrorActionPreference = 'Stop'
 
-$exe = Join-Path $repo 'app\src-tauri\target\release\md-review.exe'
+$exe = Join-Path $repo 'app\src-tauri\target\release\docair.exe'
 $out = Join-Path $repo 'release'
 $dir = Join-Path $out $name
 $zip = Join-Path $out "$name.zip"
@@ -41,22 +42,18 @@ Copy-Item $exe $dir
 Copy-Item (Join-Path $repo 'dist-files\README.txt') $dir
 Compress-Archive -Path $dir -DestinationPath $zip
 
-$exeMB = '{0:N1}' -f ((Get-Item (Join-Path $dir 'md-review.exe')).Length / 1MB)
+$exeMB = '{0:N1}' -f ((Get-Item (Join-Path $dir 'docair.exe')).Length / 1MB)
 $zipMB = '{0:N1}' -f ((Get-Item $zip).Length / 1MB)
 Write-Host "== done: release\$name.zip ($zipMB MB, exe $exeMB MB)"
 
-# 配る用のスキル。フォルダごと渡せば、受け取った人は ~/.claude/skills/ に置くだけで使える
-$skillsDir = Join-Path $out "md-review-skill-$version"
-$skillDir = Join-Path $skillsDir 'md-review'
-$skillZip = Join-Path $out "md-review-skill-$version.zip"
-if (Test-Path $skillsDir) { Remove-Item $skillsDir -Recurse -Force }
-# 以前の名前（md-review-<版>/・md-review-<版>.zip・skills/）で作ったものが残っていれば消す
-foreach ($old in @("md-review-$version", "md-review-$version.zip", 'skills')) {
-  $p = Join-Path $out $old
-  if (Test-Path $p) { Remove-Item $p -Recurse -Force }
-}
-if (Test-Path $skillZip) { Remove-Item $skillZip -Force }
-Invoke-Step 'skill' { node scripts/publish-skill.mjs --dest $skillDir | Out-Null }
-Compress-Archive -Path $skillDir -DestinationPath $skillZip
-$skillZipMB = '{0:N1}' -f ((Get-Item $skillZip).Length / 1MB)
-Write-Host "== done: release\md-review-skill-$version.zip ($skillZipMB MB)"
+# Claude Code のプラグイン（手元のマーケットプレイスの形）。npm run publish-plugin で入れる
+Invoke-Step 'plugin' { node scripts/build-plugin.mjs | Out-Null }
+Write-Host "== done: release\marketplace\docair ($version)"
+
+# 組織のプラグインに上げる用の zip。中のパスを / 区切りにするため、Compress-Archive ではなく Windows の tar で作る
+$pluginDir = Join-Path $out 'marketplace\docair'
+$pluginZip = Join-Path $out "docair-plugin-$version.zip"
+if (Test-Path $pluginZip) { Remove-Item $pluginZip -Force }
+Invoke-Step 'plugin zip' { & "$env:SystemRoot\System32\tar.exe" -a -c -f $pluginZip -C $pluginDir .claude-plugin skills agents README.md }
+$pluginZipMB = '{0:N1}' -f ((Get-Item $pluginZip).Length / 1MB)
+Write-Host "== done: release\docair-plugin-$version.zip ($pluginZipMB MB)"

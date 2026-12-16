@@ -1,5 +1,5 @@
 /**
- * path.posix の join / dirname のうち、md-review が使う範囲だけを Node 非依存で持つ。
+ * path.posix の join / dirname のうち、docair が使う範囲だけを Node 非依存で持つ。
  * 挙動は Node の path.posix に合わせてある（test/ で突き合わせ済み）。
  */
 

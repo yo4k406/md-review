@@ -1,8 +1,8 @@
 'use strict';
 /**
- * md-review — マークダウンをブラウザでレビューするためのローカルサーバ。
+ * docair — マークダウンをブラウザでレビューするためのローカルサーバ。
  *   node review.js <ファイル or フォルダ> [ポート]
- *   ブラウザ版の専用。デスクトップ版アプリで開くときは Node を使わず、../bin/md-review.exe --wait <対象> を直接呼ぶ。
+ *   ブラウザ版の専用。デスクトップ版アプリで開くときは Node を使わず、../bin/docair.exe --wait <対象> を直接呼ぶ。
  *   （以前の --browser は付けても無視する）
  * マークダウンは読むだけ。指摘は <md と同じ場所>/.review/<名前>.comments.json に貯まる。
  */
@@ -11,14 +11,14 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
-// core/ はデスクトップ版と共通。ソースは C:\Dev\md-review（skill/ と core/）が正で、npm run publish-skill で発行する（ここでは直さない）
+// core/ はデスクトップ版と共通。ソースは C:\Dev\md-review（skill/ と core/）が正で、npm run dist でプラグインに組み立てる（ここでは直さない）
 const { ReviewStore, LIST_LIMIT } = require('./core/review-store.js');
 const { encodePath } = require('./core/render.js');
 const { kindOf, isReviewable, commentsName, aiName } = require('./core/kinds.js');
 
-/** 既定のアプリで開く（Word・Excel・draw.io・画像）。テストでは MD_REVIEW_NO_OPEN=1 で開いたことにするだけ */
+/** 既定のアプリで開く（Word・Excel・draw.io・画像）。テストでは DOCAIR_NO_OPEN=1 で開いたことにするだけ */
 function openWithDefaultApp(abs) {
-  if (process.env.MD_REVIEW_NO_OPEN) return console.log(`[既定のアプリで開く] ${abs}`);
+  if (process.env.DOCAIR_NO_OPEN) return console.log(`[既定のアプリで開く] ${abs}`);
   const { spawn } = require('node:child_process');
   const [cmd, args] =
     process.platform === 'win32' ? ['explorer.exe', [abs]] : process.platform === 'darwin' ? ['open', [abs]] : ['xdg-open', [abs]];
@@ -27,7 +27,7 @@ function openWithDefaultApp(abs) {
 
 /** エクスプローラーで、そのファイルを選んだ状態でフォルダを開く（ファイル自体は開かない。実行もしない） */
 function revealInExplorer(abs) {
-  if (process.env.MD_REVIEW_NO_OPEN) return console.log(`[場所を開く] ${abs}`);
+  if (process.env.DOCAIR_NO_OPEN) return console.log(`[場所を開く] ${abs}`);
   const { spawn } = require('node:child_process');
   if (process.platform === 'win32') {
     // explorer は /select,"<パス>" の形でないと、空白を含むパスを正しく受け取れない（Windows のパスに " は使えない）
@@ -41,7 +41,7 @@ function revealInExplorer(abs) {
 const POS = process.argv.slice(2).filter((a) => a !== '--browser'); // --browser は以前の呼び方。今は付けなくてもブラウザで開く
 
 const lockFileOf = (dir) =>
-  path.join(os.tmpdir(), `md-review-${crypto.createHash('sha1').update(dir.toLowerCase()).digest('hex').slice(0, 10)}.lock`);
+  path.join(os.tmpdir(), `docair-${crypto.createHash('sha1').update(dir.toLowerCase()).digest('hex').slice(0, 10)}.lock`);
 
 /* Word・Excel・draw.io などのファイルを直接渡されたら、レビュー画面には出せないので既定のアプリで開いて終わる */
 {
@@ -70,7 +70,7 @@ const marked = (() => {
     if (!fs.existsSync(p)) continue;
     try { return require(p).marked; } catch { /* 次を試す */ }
   }
-  console.error('marked が見つかりません。スキルを発行し直してください（リポジトリで npm run publish-skill）');
+  console.error('marked が見つかりません。プラグインを入れ直してください（リポジトリで npm run dist → npm run publish-plugin）');
   process.exit(1);
 })();
 marked.setOptions({ mangle: false, headerIds: false });

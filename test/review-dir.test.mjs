@@ -10,7 +10,7 @@ import { NEW_SKILL } from './helpers.mjs';
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'mdr-dir-'));
 const lockOf = (root) =>
-  path.join(os.tmpdir(), `md-review-${crypto.createHash('sha1').update(root.toLowerCase()).digest('hex').slice(0, 10)}.lock`);
+  path.join(os.tmpdir(), `docair-${crypto.createHash('sha1').update(root.toLowerCase()).digest('hex').slice(0, 10)}.lock`);
 
 function start(dir, port) {
   return new Promise((resolve, reject) => {

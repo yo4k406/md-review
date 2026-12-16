@@ -1,10 +1,10 @@
 {
-  "name": "md-review-desktop",
+  "name": "docair",
   "private": true,
   "type": "module",
   "scripts": {
     "test": "node --test --test-concurrency=1 test/*.test.mjs",
-    "publish-skill": "node scripts/publish-skill.mjs",
+    "publish-plugin": "node scripts/publish-plugin.mjs",
     "build:front": "node scripts/build-front.mjs",
     "dev": "node scripts/build-front.mjs && cd app && tauri dev",
     "tauri": "cd app && tauri",

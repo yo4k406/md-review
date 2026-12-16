@@ -1,4 +1,4 @@
-// スキルのブラウザ版（review.js）と、デスクトップ版アプリ（md-review.exe --wait）の住み分け（ロックの見分け）を確かめる。
+// スキルのブラウザ版（review.js）と、デスクトップ版アプリ（docair.exe --wait）の住み分け（ロックの見分け）を確かめる。
 // 実際にアプリやサーバは起動しない。ロックファイルを作って、開かずに断ることだけを見る。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -14,7 +14,7 @@ process.on('exit', () => fs.rmSync(TMP, { recursive: true, force: true }));
 fs.writeFileSync(path.join(TMP, 'a.md'), '# a\n');
 
 const lockOf = (root) =>
-  path.join(os.tmpdir(), `md-review-${crypto.createHash('sha1').update(root.toLowerCase()).digest('hex').slice(0, 10)}.lock`);
+  path.join(os.tmpdir(), `docair-${crypto.createHash('sha1').update(root.toLowerCase()).digest('hex').slice(0, 10)}.lock`);
 
 /** このテストのプロセス（生きている）を持ち主にしたロックを置いて、review.js を走らせる */
 function runWithLock(port, args, env = {}) {
@@ -38,9 +38,9 @@ test('skill: アプリが開いているフォルダは、ブラウザ版では�
   assert.doesNotMatch(r.stderr, /localhost:0/);
 });
 
-/* ---------- md-review.exe --wait（スキルが Node なしでアプリを開く入り口） ----------
+/* ---------- docair.exe --wait（スキルが Node なしでアプリを開く入り口） ----------
  * release ビルドの exe を相手にする（無ければ飛ばす）。アプリ本体を起動する場合は、ここでは確かめない */
-const EXE = path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/(\w:)/, '$1')), '..', 'app', 'src-tauri', 'target', 'release', 'md-review.exe');
+const EXE = path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/(\w:)/, '$1')), '..', 'app', 'src-tauri', 'target', 'release', 'docair.exe');
 const noExe = !fs.existsSync(EXE) && 'release ビルドの exe がありません（npm run dist）';
 
 function exeWait(target, env = {}) {
@@ -65,7 +65,7 @@ test('exe --wait: ブラウザ版が開いているフォルダは、アプリ�
 test('exe --wait: Office などは既定のアプリで開いて 0、見つからない・レビューできないファイルは 1', { skip: noExe }, () => {
   fs.writeFileSync(path.join(TMP, '表.xlsx'), 'x');
   fs.writeFileSync(path.join(TMP, 'tool.exe'), 'x');
-  const x = exeWait(path.join(TMP, '表.xlsx'), { MD_REVIEW_NO_OPEN: '1' });
+  const x = exeWait(path.join(TMP, '表.xlsx'), { DOCAIR_NO_OPEN: '1' });
   assert.equal(x.status, 0);
   assert.match(x.stdout, /\[既定のアプリで開く\] .*表\.xlsx/);
   assert.match(x.stdout, /既定のアプリで開きました/);

@@ -48,7 +48,7 @@ const stop = (child) => new Promise((r) => { child.removeAllListeners('exit'); c
 
 /** 強制終了したサーバはロックを片付けないので、こちらで消す（スキルと同じ場所・名前） */
 const lockOf = (root) =>
-  path.join(os.tmpdir(), `md-review-${crypto.createHash('sha1').update(root.toLowerCase()).digest('hex').slice(0, 10)}.lock`);
+  path.join(os.tmpdir(), `docair-${crypto.createHash('sha1').update(root.toLowerCase()).digest('hex').slice(0, 10)}.lock`);
 
 async function snapshot(skill, dir, port) {
   const { child, base } = await start(skill, dir, port);

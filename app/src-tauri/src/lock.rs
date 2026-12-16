@@ -2,7 +2,7 @@
 //! そうすることで、アプリとスキルのサーバが同じフォルダを同時に開くのをお互いに弾ける。
 //!
 //! スキル側の作り方:
-//!   %TEMP%\md-review-<sha1(root を小文字化) の先頭10桁>.lock
+//!   %TEMP%\docair-<sha1(root を小文字化) の先頭10桁>.lock
 //!   中身: {"pid":..,"port":..,"root":"..","started":"ISO8601"}
 
 use serde::{Deserialize, Serialize};
@@ -18,7 +18,7 @@ pub struct LockInfo {
 
 pub fn lock_path(root: &str) -> PathBuf {
     let hash = sha1_smol::Sha1::from(root.to_lowercase()).digest().to_string();
-    std::env::temp_dir().join(format!("md-review-{}.lock", &hash[..10]))
+    std::env::temp_dir().join(format!("docair-{}.lock", &hash[..10]))
 }
 
 /// ロックを取る。他のプロセス（スキルのサーバ、または別に起動したアプリ）が持っていれば Err。
@@ -32,7 +32,7 @@ pub fn claim(root: &str) -> Result<PathBuf, String> {
             }
             if is_alive(l.pid) {
                 let who = if l.port == 0 {
-                    "別に起動した md-review アプリ".to_string()
+                    "別に起動した docair アプリ".to_string()
                 } else {
                     format!("Claude Code 側のレビュー画面（http://localhost:{}）", l.port)
                 };

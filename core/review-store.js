@@ -19,7 +19,8 @@
  *   io.readViewpoints()                 → root の .review/観点.md の中身か null（無ければ既定の一覧）
  *   io.defaultViewpoints()              → 既定の観点の一覧（core/viewpoints.md）の中身
  *   io.findClaude()                     → Claude Code の場所か null（無い環境では依頼文のコピーにする）
- *   io.runClaude(prompt, deny)          → Claude Code を root で起動し、終わるまで待つ。{ ok, cancelled, err }（仕様書 §14.1 の A）
+ *   io.runClaude(prompt, deny, opts)    → Claude Code をエージェント opts.agent（precheck・summary）として root で起動し、終わるまで待つ。
+ *                                         opts.office は Office の要約。{ ok, cancelled, err }（仕様書 §14.1 の A）
  *   io.cancelClaude()                   → 動いている Claude Code を止める
  *
  * 書き込みを条件付きにしているのは、Claude が JSON を直している最中に古い内容で上書きして、その変更を消さないため。
@@ -417,7 +418,7 @@ export class ReviewStore {
     const prompt = buildRequest({ ...req, now: new Date().toISOString() });
     // 終わるのは待たずに返す（列にも並べない。並べると、その間ほかの操作が止まる）
     Promise.resolve()
-      .then(() => (office ? this.io.runClaude(prompt, denyRules(), { office: true }) : this.io.runClaude(prompt, denyRules())))
+      .then(() => this.io.runClaude(prompt, denyRules(), { agent: kind === 'summary' ? 'summary' : 'precheck', office: !!office }))
       .then((r) => r || {}, (e) => ({ ok: false, err: errText(e) }))
       .then(async (r) => {
         if (office && srcBefore != null) {
