@@ -4,4 +4,3 @@ app/src-tauri/target/
 app/src-tauri/gen/
 release/
 .skill-stage/
-.skill-stage-old/
