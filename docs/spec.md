@@ -266,16 +266,19 @@ Rust が受け持つのはファイルまわりだけで、ブロック分割・
 | 起動時にタブを復元するか | 既定オン |
 | AIのモデル（`aiModel`） | アプリから起動する下見・要約のモデル。`sonnet`（既定）か `opus`。以前の `user` などは `sonnet` として扱う |
 
-**置き場所**: exe と同じフォルダの `docair-data\settings.json`。そこに書き込めない場合は `%LOCALAPPDATA%\docair\` に切り替え、スタート画面に小さく表示する。
-Claude Code のプラグインとして入っているとき（exe が `~/.claude/plugins/cache/` の下か、exe の4つ上に `.claude-plugin/plugin.json` がある。exe は `<プラグイン>/skills/review/bin/docair.exe`）は、はじめから `%LOCALAPPDATA%\docair\` に置く。プラグインは版ごとに別のフォルダに入るので、exe の隣に置くと更新のたびに設定が消えるため。設定画面には「プラグインとして入っているので、こちらに保存しています」と出す。手元のフォルダから入れたプラグインは、Claude Code が組み立てたフォルダから直接読むため、exe もそこから起動される（2026-12-15 に確かめた）
+**置き場所**: exe と同じフォルダの `docair-data\settings.json`。そこに書き込めない場合は `%USERPROFILE%\.docair\` に切り替え、スタート画面に小さく表示する。
+Claude Code のプラグインとして入っているとき（exe が `~/.claude/plugins/cache/` の下か、exe の4つ上に `.claude-plugin/plugin.json` がある。exe は `<プラグイン>/skills/review/bin/docair.exe`）は、はじめから `%USERPROFILE%\.docair\` に置く。プラグインは版ごとに別のフォルダに入るので、exe の隣に置くと更新のたびに設定が消えるため。設定画面には「プラグインとして入っているので、こちらに保存しています」と出す。手元のフォルダから入れたプラグインは、Claude Code が組み立てたフォルダから直接読むため、exe もそこから起動される（2026-12-15 に確かめた）
 
-**以前の名前（md-review）の設定の引き継ぎ**: 設定がまだ無い初めてのときだけ、次の順に探し、最初に見つかったものを写す。WebView2 の作業ファイルは引き継がない。
+**AppData には置かない**: Claude デスクトップアプリ（MSIX）から起動されると、AppData（`%LOCALAPPDATA%`）に新しく作ったファイルが Claude 専用の場所（`%LOCALAPPDATA%\Packages\Claude_…\LocalCache\Local\`）に振り替えられ、エクスプローラーや、Claude の外から起動した docair からは見えなくなる（2026-12-16 に確かめた。設定は一時ファイルに書いてから名前を変えるので、毎回「新しいファイル」になる）。そのため 1.3.2 から `%USERPROFILE%\.docair\` に置く
+
+**以前の設定の引き継ぎ**: 設定がまだ無い初めてのときだけ、次の順に探し、最初に見つかったものを写す。WebView2 の作業ファイルは引き継がない。
 
 | 順 | 引き継ぐ元 | 以前の使い方 |
 |---|---|---|
-| 1 | `%LOCALAPPDATA%\md-review\settings.json` | プラグインの中のアプリ・切り替えたとき |
-| 2 | exe の隣の `md-review-data\settings.json` | zip のアプリ |
-| 3 | `~/.claude/skills/md-review/bin/md-review-data/settings.json` | スキル |
+| 1 | `%LOCALAPPDATA%\docair\settings.json` | 1.3.1 までのプラグインの中のアプリ・切り替えたとき |
+| 2 | `%LOCALAPPDATA%\md-review\settings.json` | 以前の名前のときの、プラグインの中のアプリ・切り替えたとき |
+| 3 | exe の隣の `md-review-data\settings.json` | 以前の名前のときの zip のアプリ |
+| 4 | `~/.claude/skills/md-review/bin/md-review-data/settings.json` | スキル |
 
 - WebView2 のユーザーデータ（キャッシュなど）は、設定と同じフォルダの `webview\`（`docair-data\webview\` など）に置く
 - 画面（`ui/`）は localStorage を使う。アプリでは **origin が変わると消える**ため、`set_settings` 経由で保存する（localStorage は使わない）
@@ -294,7 +297,7 @@ Claude Code のプラグインとして入っているとき（exe が `~/.claud
 
 | # | 論点 | 決定 | 備考 |
 |---|---|---|---|
-| 1 | 設定の置き場所 | exe と同じ場所。書き込めなければ `%LOCALAPPDATA%` | §8.2 |
+| 1 | 設定の置き場所 | exe と同じ場所。書き込めなければ `%USERPROFILE%\.docair`（AppData は Claude デスクトップアプリから起動すると振り替えられるので使わない） | §8.2 |
 | 2 | WebView2 がない PC | 起動時に検出して、配布ページへの案内を出すだけ | 同梱すると +150MB |
 | 3 | MD ファイル1つを開いたときの範囲 | そのファイルだけ | 親フォルダを開きたいときは、タブのバーに「フォルダごと開く」ボタンを置く（§5.3） |
 | 4 | ブロック分割のコードをアプリとブラウザ版で共通化するか | **共通化する**（このリポジトリの `core/` を正とし、どちらもそれを使う） | 二重管理するとアンカーがずれる |

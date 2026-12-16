@@ -104,8 +104,8 @@ Windows 以外の PC や、アプリが使えないときは、プラグイン�
 |---|---|
 | 指摘 | 資料と同じフォルダの `.review/`（例：`docs/仕様.md` の指摘は `docs/.review/仕様.comments.json`、`docs/見積.xlsx` の指摘は `docs/.review/見積.xlsx.comments.json`） |
 | AIの提案と要約 | 同じ `.review/` の `*.ai.json` |
-| アプリの設定（zip のアプリ） | `docair.exe` の隣の `docair-data\`（書き込めない場所に置いたときは `%LOCALAPPDATA%\docair\`） |
-| アプリの設定（プラグインのアプリ） | `%LOCALAPPDATA%\docair\` |
+| アプリの設定（zip のアプリ） | `docair.exe` の隣の `docair-data\`（書き込めない場所に置いたときは `%USERPROFILE%\.docair\`） |
+| アプリの設定（プラグインのアプリ） | `%USERPROFILE%\.docair\` |
 
 - 資料を人に渡すとき、指摘を渡したくなければ `.review` フォルダを除いてください
 

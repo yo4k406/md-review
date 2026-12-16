@@ -35,7 +35,7 @@ docair（ドックエア。以前の名前は md-review）。リポジトリと�
   起動前に `Get-Process docair` で確かめ、起動中なら閉じてよいか聞く
 - アプリの中を調べるとき: `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=<番号>` を付けて起動し、
   `CDP_PORT=<番号> node scripts/cdp.mjs eval "<式>"`
-- ユーザーの設定（`%LOCALAPPDATA%\docair\`、exe の隣の `docair-data\`）を変えない。確かめるときは `LOCALAPPDATA` を scratchpad に向けて起動する。確認で書いてしまったら元に戻す
+- ユーザーの設定（`%USERPROFILE%\.docair\`、exe の隣の `docair-data\`）を変えない。確かめるときは `USERPROFILE` と `LOCALAPPDATA` を scratchpad に向けて起動する。確認で書いてしまったら元に戻す
 - 確認で起動したアプリやサーバは、自分で止める
 
 ## 版の上げ方

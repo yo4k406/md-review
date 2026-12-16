@@ -1,5 +1,5 @@
 /**
- * アプリの設定（docair-data\settings.json）。
+ * アプリの設定（docair-data\settings.json。プラグインのアプリなどは %USERPROFILE%\.docair\settings.json）。
  * 起動時に一度読み、以後はメモリ上の値を読み書きする。書き込みは少し遅らせてまとめる。
  *
  * 形:

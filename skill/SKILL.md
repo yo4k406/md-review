@@ -37,7 +37,7 @@ description: 資料（マークダウン・テキスト・Office など）をデ
 
 | ファイル | 中身 |
 |---|---|
-| `<skill>/bin/docair.exe` | デスクトップ版アプリ。Windows ではこれを `--wait` 付きで呼ぶ（**Node は不要**）。設定は `%LOCALAPPDATA%\docair\`（版が変わっても残る） |
+| `<skill>/bin/docair.exe` | デスクトップ版アプリ。Windows ではこれを `--wait` 付きで呼ぶ（**Node は不要**）。設定は `%USERPROFILE%\.docair\`（版が変わっても残る） |
 | `<skill>/scripts/review.js` | ブラウザ版のサーバ（**Node が必要**） |
 | `<skill>/scripts/core/` | ブロック分割・指摘の紐づけ直し・本文の描画（デスクトップ版と共通） |
 | `<skill>/scripts/vendor/` | marked と mermaid（ブラウザ版で使う。デスクトップ版と同じもの。約4MB） |

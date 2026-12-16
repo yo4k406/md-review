@@ -61,7 +61,8 @@ node scripts/cdp.mjs eval "mdr.tabs.length"
 
 - 確認のときに既定のアプリ（Excel など）を開かせないようにするには、環境変数 `DOCAIR_NO_OPEN=1` を付ける（以前は `MD_REVIEW_NO_OPEN`）
 - アプリは1つしか起動できない（2つ目に渡したものは、起動中のアプリのタブになる）。確かめるときは、起動中の docair が無いことを先に確かめる
-- 自分の設定を汚さないように確かめるときは、環境変数 `LOCALAPPDATA` を別のフォルダに向けて起動する
+- 自分の設定を汚さないように確かめるときは、環境変数 `USERPROFILE`（設定の置き場所 `.docair`）と `LOCALAPPDATA`（引き継ぐ元を探す場所）を別のフォルダに向けて起動する
+- Claude デスクトップアプリから起動したプログラムが `%LOCALAPPDATA%` に新しく作ったファイルは、Claude 専用の場所（`%LOCALAPPDATA%\Packages\Claude_…\LocalCache\Local\`）に振り替えられ、エクスプローラーからは見えない。設定を `%USERPROFILE%\.docair\` に置いているのはこのため
 
 ## テスト
 
@@ -103,14 +104,15 @@ npm run publish-plugin   # 手元のマーケットプレイス docair-local を
 
 - エージェントは自分のフォルダの場所を知らされないので、`scripts/build-plugin.mjs` が組み立てるときに、`agents/*.md` の `{{common}}` に `agents/_common.md` を、`{{viewpoints}}` に `core/viewpoints.md` を書き込む
 - 入れ直すたびに、いったん外してから入れる（同じ版のままでは update で入れ替わらないため）。開いている Claude Code には、次に起動したときから効く
-- プラグインの中のアプリ（exe の4つ上に `.claude-plugin/plugin.json` があるとき）は、設定を `%LOCALAPPDATA%\docair\` に置く（プラグインは版ごと・組み立てごとに入れ替わるため）。zip のアプリは exe の隣の `docair-data\` に置く
-- 設定がまだ無ければ、初めて起動したときだけ以前（md-review）の設定を引き継ぐ。次の順に探し、最初に見つかったものを使う
+- プラグインの中のアプリ（exe の4つ上に `.claude-plugin/plugin.json` があるとき）は、設定を `%USERPROFILE%\.docair\` に置く（プラグインは版ごと・組み立てごとに入れ替わるため。AppData に置かない理由は上の「開発」）。zip のアプリは exe の隣の `docair-data\` に置く
+- 設定がまだ無ければ、初めて起動したときだけ以前の設定を引き継ぐ。次の順に探し、最初に見つかったものを使う
 
   | 順 | 引き継ぐ元 |
   |---|---|
-  | 1 | `%LOCALAPPDATA%\md-review\settings.json` |
-  | 2 | exe の隣の `md-review-data\settings.json` |
-  | 3 | `~/.claude/skills/md-review/bin/md-review-data/settings.json` |
+  | 1 | `%LOCALAPPDATA%\docair\settings.json`（1.3.1 まで） |
+  | 2 | `%LOCALAPPDATA%\md-review\settings.json` |
+  | 3 | exe の隣の `md-review-data\settings.json` |
+  | 4 | `~/.claude/skills/md-review/bin/md-review-data/settings.json` |
 
 - プラグインの中のアプリは、Claude Code を起動するときに `--plugin-dir <自分のプラグインのフォルダ>` を付け、`--agent docair:precheck`（下見）・`--agent docair:summary`（要約）で動かす（同じ版の作法を使わせるため）
 - プラグインの中の docair アプリが起動中なら、閉じてから入れ直す（zip のアプリが起動していても差し支えない）
