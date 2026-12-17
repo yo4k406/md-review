@@ -42,6 +42,8 @@ export class TabStore extends ReviewStore {
         writeAi: (rel, text, expect) => invoke('write_ai', { tab, rel, text, expect }),
         openFile: (rel) => invoke('open_file', { tab, rel }),
         revealFile: (rel) => invoke('reveal_file', { tab, rel }),
+        // ツリーの右クリック「新しいタブで開く」。シェルの openTarget に渡す（同じ対象のタブがあればそこへ切り替わる）
+        openInNewTab: (rel) => window.mdr.open(`${t.root.replace(/[\\/]+$/, '')}\\${rel.replace(/\//g, '\\')}`),
         readViewpoints: () => invoke('read_viewpoints', { tab }),
         defaultViewpoints,
         findClaude,

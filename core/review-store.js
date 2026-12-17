@@ -16,6 +16,7 @@
  *   io.writeAi(rel, text, expect)       → { ok, mtime }（writeComments と同じ条件付きの書き込み。無ければ採用・却下は 501）
  *   io.openFile(rel)                    → 既定のアプリで開く（画像と external だけ。無ければ /api/open は 501）
  *   io.revealFile(rel)                  → エクスプローラーでそのファイルの場所を開く（ファイル自体は開かない。無ければ /api/reveal は 501）
+ *   io.openInNewTab(rel)                → そのファイル（MD・テキスト・画像）かフォルダを新しいタブで開く（アプリだけ。無ければ /api/newtab は 501）
  *   io.readViewpoints()                 → root の .review/観点.md の中身か null（無ければ既定の一覧）
  *   io.defaultViewpoints()              → 既定の観点の一覧（core/viewpoints.md）の中身
  *   io.findClaude()                     → Claude Code の場所か null（無い環境では依頼文のコピーにする）
@@ -650,13 +651,41 @@ export class ReviewStore {
 
   async #handle(url, method, body) {
     if (url.pathname === '/api/docs') {
+      const newTab = !!this.io.openInNewTab && !this.single; // ツリーの右クリック「新しいタブで開く」を出すか
       if (url.searchParams.get('all') !== '1') {
         const docs = await this.docIndex();
-        return [200, { root: this.root, docs, folder: this.folderStat }];
+        return [200, { root: this.root, docs, folder: this.folderStat, newTab }];
       }
       const { dirs, truncated } = await this.listing(true);
       const docs = await this.docIndex(true);
-      return [200, { root: this.root, docs, folder: this.folderStat, dirs, truncated, limit: LIST_LIMIT }];
+      return [200, { root: this.root, docs, folder: this.folderStat, dirs, truncated, limit: LIST_LIMIT, newTab }];
+    }
+
+    // ツリーの ⟳：一覧を作り直し、開いているファイルの更新時刻も確かめ直す（監視の取りこぼし対策）。
+    // 読み直したファイルの一覧を返す（表示中のものが入っていれば、画面は読み直す）
+    if (url.pathname === '/api/reload' && method === 'POST') {
+      this.onTreeChanged();
+      const changed = await this.#refresh([...this.docs.keys()]);
+      return [200, { ok: true, changed }];
+    }
+
+    // ツリーの右クリック「新しいタブで開く」（アプリだけ）。ファイルは MD・テキスト・画像、またはフォルダ
+    if (url.pathname === '/api/newtab' && method === 'POST') {
+      if (!this.io.openInNewTab || this.single) return [501, { error: 'この環境では開けません' }];
+      const rel = url.searchParams.get('doc') || '';
+      const files = (await this.listing(false)).files;
+      const isFile = files.includes(rel) && ['md', 'text', 'image'].includes(kindOf(rel));
+      // フォルダは、中にツリーに出るものがあるか（「すべて表示」のときだけ出る空のフォルダも含める）
+      const inside = (f) => f.startsWith(rel + '/');
+      const isDir = !!rel && !isFile && (files.some(inside)
+        || (await (async () => { const a = await this.listing(true); return a.files.some(inside) || a.dirs.includes(rel); })()));
+      if (!isFile && !isDir) return [400, { error: 'このファイルは新しいタブで開けません' }];
+      try {
+        await this.io.openInNewTab(rel);
+        return [200, { ok: true }];
+      } catch (e) {
+        return [500, { error: String(e?.message || e) }];
+      }
     }
 
     // 下見の観点の一覧（仕様書 §14.2）と、Claude Code を起動できるか

@@ -607,3 +607,34 @@ test('review-store: 開いたフォルダ全体への指摘（空の名前）。
   [, r] = await api(one, '/api/docs');
   assert.equal(r.folder, null);
 });
+
+test('review-store: ⟳（/api/reload）で一覧を作り直し、開いているファイルの外部変更も読み直す', async () => {
+  const f = fakeFs({ 'a.md': MD, 'b.md': MD });
+  const names = ['a.md'];
+  const io = { ...f.io, listDocs: async () => names.slice() };
+  const s = new ReviewStore({ root: 'R', firstDoc: null, io, marked, mediaUrl: (r) => r, statEveryMs: 1e9 });
+  await api(s, '/api/state' + q);
+  assert.deepEqual((await api(s, '/api/docs'))[1].docs.map((x) => x.rel), ['a.md']);
+  names.push('b.md'); // 監視が取りこぼした
+  assert.deepEqual((await api(s, '/api/docs'))[1].docs.map((x) => x.rel), ['a.md']);
+  f.writeMd('a.md', MD + '\n三つ目の段落。\n');
+  const [st, r] = await api(s, '/api/reload', 'POST');
+  assert.equal(st, 200);
+  assert.deepEqual(r.changed, ['a.md']);
+  assert.deepEqual((await api(s, '/api/docs'))[1].docs.map((x) => x.rel), ['a.md', 'b.md']);
+});
+
+test('review-store: 新しいタブで開く（/api/newtab）は MD・テキスト・画像とフォルダだけ。io が無ければ 501', async () => {
+  const f = fakeFs({ 'a.md': MD, 'sub/b.txt': 'x', 'c.docx': '' });
+  assert.equal((await api(make(f), '/api/docs'))[1].newTab, false);
+  assert.equal((await api(make(f), '/api/newtab?doc=a.md', 'POST'))[0], 501);
+  const opened = [];
+  const s = new ReviewStore({ root: 'R', firstDoc: null, io: { ...f.io, openInNewTab: async (rel) => opened.push(rel) }, marked, mediaUrl: (r) => r, statEveryMs: 0 });
+  assert.equal((await api(s, '/api/docs'))[1].newTab, true);
+  for (const rel of ['a.md', 'sub/b.txt', 'sub']) assert.equal((await api(s, '/api/newtab?doc=' + encodeURIComponent(rel), 'POST'))[0], 200, rel);
+  for (const rel of ['c.docx', 'nope.md', 'su', '']) assert.equal((await api(s, '/api/newtab?doc=' + encodeURIComponent(rel), 'POST'))[0], 400, rel);
+  assert.deepEqual(opened, ['a.md', 'sub/b.txt', 'sub']);
+  // ファイルを1つだけ開いたタブにはツリーが無いので出さない
+  const one = new ReviewStore({ root: 'R', firstDoc: 'a.md', single: true, io: { ...f.io, openInNewTab: async () => {} }, marked, mediaUrl: (x) => x, statEveryMs: 0 });
+  assert.equal((await api(one, '/api/docs'))[1].newTab, false);
+});

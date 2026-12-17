@@ -20,9 +20,13 @@
     <div class="nav-head">
       <div class="nav-label">対象ディレクトリ</div>
       <span id="nav-root" title="{{ROOT}}">{{ROOT}}</span>
-      <label class="nav-all" title="表に無い拡張子のファイルと、空のフォルダも出す（. で始まるもの・node_modules は出さない）"><input type="checkbox" id="show-all"> すべて表示</label>
+      <div class="nav-tools">
+        <label class="nav-all" title="表に無い拡張子のファイルと、空のフォルダも出す（. で始まるもの・node_modules は出さない）"><input type="checkbox" id="show-all"> すべて表示</label>
+        <button type="button" id="nav-reload" title="一覧を読み直す（ファイルの追加・削除が出てこないとき）">⟳</button>
+      </div>
     </div>
     <div id="doc-list"></div>
+    <div id="nav-menu" role="menu" hidden><button type="button" role="menuitem" id="nav-newtab">新しいタブで開く</button></div>
     <div class="nav-trunc" id="nav-trunc" hidden></div>
     <div class="nav-split" id="nav-split" hidden title="ドラッグで高さを変える（ダブルクリックで自動）"></div>
     <div id="outline" hidden>

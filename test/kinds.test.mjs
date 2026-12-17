@@ -175,9 +175,9 @@ test('store: 「すべて表示」では表に無いファイルと空のフォ�
   };
   const s = new ReviewStore({ root: 'R', io, marked, mediaUrl: (r) => '/media/' + r });
 
-  // オフ（今まで通り）の応答には dirs などを足さない。folder はフォルダ全体の件数（仕様書 §13）
+  // オフ（今まで通り）の応答には dirs などを足さない。folder はフォルダ全体の件数（仕様書 §13）、newTab は右クリックで新しいタブを出すか
   const [, off] = await api(s, '/api/docs');
-  assert.deepEqual(Object.keys(off), ['root', 'docs', 'folder']);
+  assert.deepEqual(Object.keys(off), ['root', 'docs', 'folder', 'newTab']);
   assert.deepEqual(off.docs.map((d) => d.rel), ['a.md']);
 
   const [, on] = await api(s, '/api/docs?all=1');

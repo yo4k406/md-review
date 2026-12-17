@@ -669,7 +669,7 @@
           ? `<img class="ico-app" src="${esc(f.icon)}" alt="">`
           : `<span class="ico ${{ image: 'ico-img', text: 'ico-txt', external: 'ico-ext', other: 'ico-other' }[f.kind] || 'ico-md'}"></span>`;
       html += `<a class="nav-item ${f.kind === 'other' ? 'other' : ''} ${f.rel === DOC ? 'on' : ''}" href="/?doc=${encodeURIComponent(f.rel)}"
-        style="${pad}">${ico}<span class="nm" title="${esc(f.rel)}">${esc(f.name)}</span>${aiBadge(f.ai)}${badge}</a>`;
+        data-rel="${esc(f.rel)}" data-kind="${esc(f.kind || '')}" style="${pad}">${ico}<span class="nm" title="${esc(f.rel)}">${esc(f.name)}</span>${aiBadge(f.ai)}${badge}</a>`;
     }
     // 空のフォルダは後から足すので、名前順に並べ直す
     for (const [name, child] of [...node.dirs].sort((a, b) => a[0].localeCompare(b[0], 'ja'))) {
@@ -715,8 +715,59 @@
     pullDocs();
   });
 
+  /* ⟳：一覧を作り直し、開いているファイルも確かめ直す（監視が取りこぼしたとき）。ファイルを1つだけ開いたタブには出さない */
+  $('#nav-reload').addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    btn.classList.add('spin');
+    try {
+      await fetch('/api/reload', { method: 'POST' });
+      docsHtml = null; // 同じ HTML でも描き直す
+      await pull(); // 表示中のファイルが変わっていれば、ここで画面ごと読み直す
+    } catch (err) {
+      console.warn('一覧を読み直せませんでした', err);
+    } finally {
+      btn.disabled = false;
+      btn.classList.remove('spin');
+    }
+  });
+
+  /* ツリーの右クリック →「新しいタブで開く」（アプリだけ。MD・テキスト・画像のファイルと、フォルダ） */
+  let canNewTab = false;
+  let menuRel = null;
+  const menu = $('#nav-menu');
+  const closeMenu = () => { menu.hidden = true; menuRel = null; };
+  $('#doc-list').addEventListener('contextmenu', (e) => {
+    if (!canNewTab) return; // ブラウザ版はいつもの右クリック
+    const item = e.target.closest('.nav-item[data-rel]');
+    const dir = !item && e.target.closest('.nav-folder > summary')?.parentElement;
+    const rel = item && ['md', 'text', 'image'].includes(item.dataset.kind) ? item.dataset.rel : dir ? dir.dataset.path : null;
+    e.preventDefault();
+    if (!rel) return closeMenu();
+    menuRel = rel;
+    $('#nav-newtab').textContent = dir ? 'このフォルダを新しいタブで開く' : '新しいタブで開く';
+    menu.hidden = false;
+    const { width, height } = menu.getBoundingClientRect();
+    menu.style.left = Math.min(e.clientX, innerWidth - width - 4) + 'px';
+    menu.style.top = Math.min(e.clientY, innerHeight - height - 4) + 'px';
+    $('#nav-newtab').focus();
+  });
+  $('#nav-newtab').addEventListener('click', async () => {
+    const rel = menuRel;
+    closeMenu();
+    if (rel == null) return;
+    const r = await fetch('/api/newtab?doc=' + encodeURIComponent(rel), { method: 'POST' }).catch(() => null);
+    if (!r?.ok) console.warn('新しいタブで開けませんでした', rel, r && (await r.json().catch(() => ({}))).error);
+  });
+  document.addEventListener('pointerdown', (e) => { if (!menu.hidden && !menu.contains(e.target)) closeMenu(); }, true);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !menu.hidden) { e.stopPropagation(); closeMenu(); } }, true);
+  addEventListener('blur', () => { if (!menu.hidden) closeMenu(); });
+  $('#doc-list').addEventListener('scroll', () => { if (!menu.hidden) closeMenu(); });
+
   async function pullDocs() {
-    const { docs, dirs = [], truncated, limit, folder } = await (await fetch('/api/docs' + (showAll ? '?all=1' : ''))).json();
+    const { docs, dirs = [], truncated, limit, folder, newTab } = await (await fetch('/api/docs' + (showAll ? '?all=1' : ''))).json();
+    canNewTab = !!newTab;
+    $('#nav-reload').hidden = !folder; // ファイルを1つだけ開いたタブ（folder が null）には出さない
     const trunc = $('#nav-trunc');
     trunc.hidden = !truncated;
     if (truncated) trunc.textContent = `ファイルが多いため、最初の ${limit} 件だけ表示しています`;
