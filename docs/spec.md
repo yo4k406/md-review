@@ -265,7 +265,7 @@ Rust が受け持つのはファイルまわりだけで、ブロック分割・
 | タブの復元 | 開いていた対象と順番、選択中のタブ、各タブで開いていた MD。MD やフォルダを指定して起動したときは戻さない |
 | 画面の設定 | パネルの開閉・幅・高さ（全タブ共通）。ツリーの開閉と「すべて表示」は root ごとに覚える（レビュー画面が localStorage に置くものを、アプリでは設定ファイルに振り向ける） |
 | 起動時にタブを復元するか | 既定オン |
-| AIのモデル（`aiModel`） | アプリから起動する下見・要約のモデル。`sonnet`（既定）か `opus`。以前の `user` などは `sonnet` として扱う |
+| AIのモデル（`aiModel`） | アプリから起動する下見・要約のモデル。`sonnet` か `opus`（既定）。以前の `user` などは `opus` として扱う |
 
 **置き場所**: exe と同じフォルダの `docair-data\settings.json`。そこに書き込めない場合は `%USERPROFILE%\.docair\` に切り替え、スタート画面に小さく表示する。
 Claude Code のプラグインとして入っているとき（exe が `~/.claude/plugins/cache/` の下か、exe の4つ上に `.claude-plugin/plugin.json` がある。exe は `<プラグイン>/skills/review/bin/docair.exe`）は、はじめから `%USERPROFILE%\.docair\` に置く。プラグインは版ごとに別のフォルダに入るので、exe の隣に置くと更新のたびに設定が消えるため。設定画面には「プラグインとして入っているので、こちらに保存しています」と出す。手元のフォルダから入れたプラグインは、Claude Code が組み立てたフォルダから直接読むため、exe もそこから起動される（2026-12-15 に確かめた）
@@ -391,7 +391,7 @@ A で起動するときの決まり。
   画面のない起動なので、質問はせず、分からないところは仮定して進め、仮定したことを最後に書くよう指示する
 - **プラグインの中のアプリは、自分と同じ版のエージェントを使わせる。** `--plugin-dir <自分のプラグインのフォルダ>`（exe の4つ上。`.claude-plugin/plugin.json` があるところ）を付けて起動する。入っているプラグインと同じものを `--plugin-dir` で読み込んでも二重にはならず、`--plugin-dir` のほうに置き換わる（2026-12-15 に確かめた）。プラグインの外のアプリでは付けない
 - 以前は依頼文で md-review スキルの「下見の作法」「要約の作法」に従うよう指示し、Skill・Agent の道具を許していた（古いスキルが残っていると古い作法が選ばれたため、依頼文のスキル名を `md-review:md-review` にしていた）。エージェントとして起動するようにしたので、Skill・Agent は `--tools` と許可から外し、スキル名の指定もやめた
-- Claude Code のチャットで「下見して」「要約して」と頼んだときは、スキル `docair:review` が今の時刻を調べて依頼文に入れ、Agent ツールで `docair:precheck`・`docair:summary` に任せる。親が別のモデルでも、エージェントの model（sonnet）で動く（2026-12-16 に確かめた）
+- Claude Code のチャットで「下見して」「要約して」と頼んだときは、スキル `docair:review` が今の時刻を調べて依頼文に入れ、Agent ツールで `docair:precheck`・`docair:summary` に任せる。親が別のモデルでも、エージェントの model（opus）で動く（2026-12-16 に sonnet で確かめた）
 
 起動のしかた（2026-12-11 に Claude Code 2.1 で確かめ、エージェントでの起動を 2026-12-16 に Claude Code 2.1.347 で確かめた）。
 
@@ -401,7 +401,7 @@ claude -p --output-format text --permission-mode dontAsk
   --allowedTools Read Glob Grep "Edit(**/.review/*.ai.json)"
   --agent docair:precheck（要約は docair:summary）
   --plugin-dir <プラグインのフォルダ>（プラグインの中のアプリだけ）
-  --model sonnet --effort medium（設定画面で選んだモデル。sonnet か opus）
+  --model opus --effort medium（設定画面で選んだモデル。sonnet か opus）
   --disallowedTools "Edit(**/*.md)" "Edit(**/*.txt)" …（ツリーに出る種類すべて）"Edit(**/*.comments.json)" "Edit(**/.review/観点.md)"
 ```
 
@@ -409,11 +409,11 @@ claude -p --output-format text --permission-mode dontAsk
 |---|---|
 | `--permission-mode dontAsk` | 許可していない操作は聞かずに断る |
 | `--tools` | 使える道具そのものを絞る。Bash・PowerShell・Web は出さない（許可のルールだけだと、ユーザー設定で許可された Bash が動いた）。Skill・Agent も出さない（作法はエージェントが持つ）。起動の `--tools` とエージェントの tools の、両方にある道具だけが使える（2026-12-16 に確かめた） |
-| `--agent` | エージェントの本文が指示になり、エージェントの tools・model が効く（2026-12-16 に確かめた）。エージェントの tools は、`docair:precheck` が Read・Glob・Grep・Edit・Write、`docair:summary` はそれに Bash を足したもの。model はどちらも sonnet。プラグインのエージェントの `permissionMode` は無視される（警告が出る）が、書き込みの制限は起動の引数で今までどおり効いた（MD の Edit・Write は断られ、`.review/*.ai.json` だけ書けた） |
+| `--agent` | エージェントの本文が指示になり、エージェントの tools・model が効く（2026-12-16 に確かめた）。エージェントの tools は、`docair:precheck` が Read・Glob・Grep・Edit・Write、`docair:summary` はそれに Bash を足したもの。model はどちらも opus（2026-12-17 に sonnet から変えた）。プラグインのエージェントの `permissionMode` は無視される（警告が出る）が、書き込みの制限は起動の引数で今までどおり効いた（MD の Edit・Write は断られ、`.review/*.ai.json` だけ書けた） |
 | `--plugin-dir` | プラグインの中のアプリが、自分と同じ版のエージェントを使うため（上の決まり） |
 | `--strict-mcp-config` | ユーザーが入れた MCP（ファイルを書けるものもある）を読まない |
 | `Edit(**/.review/*.ai.json)` の許可 | Edit の許可は、新しく作る書き込み（Write）にも効く。`Write(...)` の形の許可は効かない |
-| `--model` `--effort medium` | 指定しないと、ユーザー設定のモデルと思考の量を引き継ぐ。Opus 4.6・思考 high の設定では、6 KB の MD 1つの下見に約6分かかった（Sonnet・medium では約1分、提案の質はほぼ同じ。2026-12-11 に測った）。モデルはアプリの設定画面の「AIの下見」で Sonnet（既定）・Opus の2つから選ぶ（`settings.json` の `aiModel`）。以前あった「Claude Code の設定に従う」（`user`）は廃止し、この値なら Sonnet として扱う。起動の `--model` はエージェントの model より優先される。エージェントの `effort` は効いたか見えなかったので、エージェントには書かず起動の `--effort` で渡す（2026-12-16 に確かめた） |
+| `--model` `--effort medium` | 指定しないと、ユーザー設定のモデルと思考の量を引き継ぐ。Opus 4.6・思考 high の設定では、6 KB の MD 1つの下見に約6分かかった（Sonnet・medium では約1分、提案の質はほぼ同じ。2026-12-11 に測った）。モデルはアプリの設定画面の「AIの下見」で Sonnet・Opus（既定）の2つから選ぶ（`settings.json` の `aiModel`）。既定は 2026-12-17 に Sonnet から Opus に変えた（すでに保存された設定の値はそのまま）。以前あった「Claude Code の設定に従う」（`user`）は廃止し、この値なら Opus として扱う。起動の `--model` はエージェントの model より優先される。エージェントの `effort` は効いたか見えなかったので、エージェントには書かず起動の `--effort` で渡す（2026-12-16 に確かめた） |
 | `--disallowedTools` の禁止 | **禁止はユーザー設定の「常に許可」より優先される。** ユーザーが「編集を常に許可」にしていても、本文と指摘は書けない（確かめた）。`.json` は ai.json も書けなくなるので禁止の表に入れない |
 
 - **Office の要約だけは Bash を使わせる。** Claude Code の Read は `.docx`・`.xlsx`・`.pptx` を「バイナリなので読めない」と断り（パスで渡しても、`@` で添付しても中身は届かない）、中身を取り出すには Python などが要るため（2026-12-15 に確かめた）。

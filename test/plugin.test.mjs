@@ -14,7 +14,7 @@ test('build-plugin: エージェントは下見係と要約係。共通の決ま
   assert.deepEqual(Object.keys(a).sort(), ['precheck.md', 'summary.md']);
   for (const [f, body] of Object.entries(a)) {
     assert.match(body, /^---\nname: (precheck|summary)\n/, `${f}: 先頭に名前`);
-    assert.match(body, /\nmodel: sonnet\n/, `${f}: モデル`);
+    assert.match(body, /\nmodel: opus\n/, `${f}: モデル`);
     assert.match(body, /## 共通の決まり（下見と要約）/, `${f}: 共通の決まり`);
     assert.match(body, /MD は拡張子 `\.md` を外した名前、MD 以外は拡張子を残した名前/, `${f}: ai.json の名前`);
     assert.doesNotMatch(body, /\{\{\w+\}\}/, `${f}: 置き換え忘れ`);

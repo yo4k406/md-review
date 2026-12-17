@@ -91,8 +91,8 @@ npm run publish-plugin   # 手元のマーケットプレイス docair-local を
 | 種類 | 名前 | ソース | 呼ぶもの | 中身 |
 |---|---|---|---|---|
 | スキル | `docair:review` | `skill/` | 人 | 開く・指摘を反映する。「下見して」「要約して」は下のエージェントに Agent ツールで任せる（今の時刻を調べて依頼文に入れる） |
-| エージェント | `docair:precheck` | `agents/precheck.md` | アプリ（`--agent`）と review | 下見の作法。tools は Read, Glob, Grep, Edit, Write。model は sonnet |
-| エージェント | `docair:summary` | `agents/summary.md` | アプリ（`--agent`）と review | 要約の作法（Office の読み方を含む）。tools に Bash も入る。model は sonnet |
+| エージェント | `docair:precheck` | `agents/precheck.md` | アプリ（`--agent`）と review | 下見の作法。tools は Read, Glob, Grep, Edit, Write。model は opus |
+| エージェント | `docair:summary` | `agents/summary.md` | アプリ（`--agent`）と review | 要約の作法（Office の読み方を含む）。tools に Bash も入る。model は opus |
 
 | 組み立てたもの（`release/marketplace/`） | 中身 |
 |---|---|

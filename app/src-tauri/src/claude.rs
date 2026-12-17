@@ -41,7 +41,7 @@ pub fn find() -> Option<PathBuf> {
 
 /// 起動の引数（依頼文は含めない。標準入力で渡す）
 /// agent: precheck（下見）か summary（要約）。プラグインのエージェント docair:<agent> として起動する（作法はエージェントが持つ）
-/// model: sonnet・opus。None ならエージェントに決めたモデル（sonnet）
+/// model: sonnet・opus。None ならエージェントに決めたモデル（opus）
 /// office: Office ファイルの要約。中身を取り出すために、Bash を python・powershell などに限って許す（それ以外は今までどおり Bash なし）
 /// plugin_dir: アプリがプラグインの中にあるときの、そのプラグインのフォルダ。--plugin-dir で読み込ませ、アプリと同じ版のエージェントを使わせる
 pub fn args(deny: &[String], agent: Option<&str>, model: Option<&str>, office: bool, plugin_dir: Option<&Path>) -> Vec<String> {

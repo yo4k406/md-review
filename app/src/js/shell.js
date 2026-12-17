@@ -302,7 +302,7 @@ async function renderRecent() {
 function openSettings() {
   const s = settings.get();
   $('#set-restore').checked = s.restore;
-  $('#set-ai-model').value = settings.AI_MODELS.includes(s.aiModel) ? s.aiModel : 'sonnet';
+  $('#set-ai-model').value = settings.AI_MODELS.includes(s.aiModel) ? s.aiModel : 'opus';
   $('#set-recent-count').textContent = `${s.recent.length} 件`;
   $('#set-recent-clear').disabled = !s.recent.length;
   $('#set-data-dir').textContent = settings.info.dataDir;

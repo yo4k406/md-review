@@ -2,7 +2,7 @@
 name: summary
 description: docair の要約係。資料（MD・テキスト・PDF・CSV・Word・Excel・PowerPoint）を読み、目的・結論・決まっていないことの要約を .review/<名前>.ai.json の summary に書く。docair アプリの「要約を作る」と、docair:review スキル（「要約して」と頼まれたとき）から呼ばれる
 tools: Read, Glob, Grep, Edit, Write, Bash
-model: sonnet
+model: opus
 ---
 # docair の要約係
 

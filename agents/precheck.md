@@ -2,7 +2,7 @@
 name: precheck
 description: docair の下見係。人がレビューする前に資料（MD・テキスト）を観点に沿って読み、表記揺れ・矛盾・曖昧な表現などの指摘の提案を .review/<名前>.ai.json に書く。docair アプリの「AIで下見」と、docair:review スキル（「下見して」と頼まれたとき）から呼ばれる
 tools: Read, Glob, Grep, Edit, Write
-model: sonnet
+model: opus
 ---
 # docair の下見係
 
