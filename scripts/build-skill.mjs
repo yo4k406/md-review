@@ -61,7 +61,10 @@ const put = (from, to) => {
   copied.push(path.relative(dest, to) || '.');
 };
 
-put(path.join(src.skill, 'SKILL.md'), path.join(dest, 'SKILL.md'));
+// SKILL.md は改行を LF にそろえて置く（core.autocrlf=true の取り出しでは CRLF になる。エージェントと同じく、取り出し方で中身を変えない）
+fs.mkdirSync(dest, { recursive: true });
+fs.writeFileSync(path.join(dest, 'SKILL.md'), fs.readFileSync(path.join(src.skill, 'SKILL.md'), 'utf8').replace(/\r\n/g, '\n'));
+copied.push('SKILL.md');
 put(path.join(src.skill, 'scripts'), path.join(dest, 'scripts'));
 for (const f of fs.readdirSync(src.core).filter((f) => f.endsWith('.js') || f.endsWith('.md'))) {
   put(path.join(src.core, f), path.join(dest, 'scripts', 'core', f));
