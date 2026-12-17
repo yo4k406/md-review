@@ -65,6 +65,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   fs.writeFileSync(
     path.join(plugin, 'README.md'),
     `# docair（ドックエア）${version}\n\n${description}\n\n` +
+      '**Claude Code 専用です。** Claude のチャットや Cowork では使えません（スキル・エージェント・アプリの起動が Claude Code の上で動く作りのため）。\n\n' +
       '| 中身 | 呼ぶもの |\n|---|---|\n' +
       '| スキル `docair:review`（skills/review/） | 人。Claude Code に「レビューしたい」「指摘を反映して」「下見して」「要約して」と頼む |\n' +
       '| エージェント `docair:precheck`（agents/precheck.md） | アプリの「AIで下見」と、review スキル |\n' +
