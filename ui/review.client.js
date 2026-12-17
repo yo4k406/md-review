@@ -166,7 +166,7 @@
       ${c.reply ? `<div class="reply"><span class="reply-by" title="指摘を反映した Claude Code が書いた返信">Claude の返信</span>↩ ${esc(c.reply)}</div>` : ''}
       ${c.id === editing ? '' : `<div class="acts">
         ${c.status !== 'applied' ? '<button data-a="applied">対応済</button>' : ''}
-        ${c.status !== 'open' ? '<button data-a="open">戻す</button>' : ''}
+        ${c.status !== 'open' && c.match.how !== 'orphan' ? '<button data-a="open">戻す</button>' : ''}
         ${c.status !== 'wontfix' ? '<button data-a="wontfix">見送り</button>' : ''}
         <button data-a="edit">編集</button>
         <button data-a="delete">削除</button>

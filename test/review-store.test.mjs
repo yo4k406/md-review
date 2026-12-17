@@ -140,6 +140,19 @@ test('review-store: MD と JSON が同時に変わったら、メモリ上の古
   assert.equal(st.comments[0].reply, '本文を直した');
 });
 
+test('review-store: 紐づけが外れた未対応の指摘は対応済みにし、ファイルにも書き戻す', async () => {
+  const f = fakeFs({ 'a.md': MD });
+  const s = make(f);
+  await api(s, '/api/comments' + q, 'POST', { blockIndex: 1, body: 'A' });
+  f.writeMd('a.md', '# 別の見出し\n\nまったく別の本文。\n');
+  await s.refresh(['a.md']);
+  const [, st] = await api(s, '/api/state' + q);
+  assert.deepEqual([st.comments[0].match.how, st.comments[0].status], ['orphan', 'applied']);
+  assert.equal(f.json('a.md').comments[0].status, 'applied');
+  const [, d] = await api(s, '/api/docs');
+  assert.deepEqual([d.docs[0].open, d.docs[0].total], [0, 1]);
+});
+
 test('review-store: 一覧は件数を数え、知らない doc は 400', async () => {
   const f = fakeFs({ 'b.md': MD, 'sub/a.md': MD });
   const s = make(f);

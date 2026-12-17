@@ -38,6 +38,17 @@ export function nextId(comments) {
   return `c-${String(n + 1).padStart(3, '0')}`;
 }
 
+/**
+ * 指摘を今のブロックに紐づけ直す。紐づけが外れた（orphan）未対応の指摘は対応済みにする
+ * （段落が消えた・書き換わった＝直したもの、とみなす。未対応の件数に残さない）。
+ * AIの提案には使わない（提案の状態は ai.json 側で持つ）
+ */
+export function relinkComments(comments, blocks) {
+  return relink(comments, blocks).map((c) =>
+    c.match.how === 'orphan' && c.status === 'open' ? { ...c, status: 'applied', updated: new Date().toISOString() } : c
+  );
+}
+
 /** 指摘ファイルの中身（無ければ null / undefined）を指摘の配列にする */
 export function parseComments(rel, r) {
   if (!r) return { comments: [], mtime: 0 };
@@ -532,7 +543,7 @@ export class ReviewStore {
         d.jsonMtime = -1;
       }
     }
-    d.comments = relink(src, d.blocks);
+    d.comments = relinkComments(src, d.blocks);
     await this.#loadAi(rel, d);
     // 版は「本文が変わった」印。画面は版が変わると読み直す。中身が同じなら（Excel を保存した、
     // 保存し直しただけ、など）上げない。指摘の変化は画面が /api/state の comments で拾う
@@ -545,7 +556,7 @@ export class ReviewStore {
     // 書けなくても表示は続ける（アンカーの書き戻しは次に書けたときでよい）
     try {
       if (!(await this.#save(rel))) {
-        d.comments = relink(await this.#loadInto(rel, d), d.blocks);
+        d.comments = relinkComments(await this.#loadInto(rel, d), d.blocks);
         await this.#save(rel); // ここでも負けたら次の確認で拾う
       }
     } catch (e) {
@@ -559,7 +570,7 @@ export class ReviewStore {
   async #reloadComments(rel) {
     const d = this.docs.get(rel);
     const { comments, mtime } = await this.#loadComments(rel);
-    d.comments = relink(comments, d.blocks); // 版は上げない（本文は変わっていない。画面はカードだけ描き直す）
+    d.comments = relinkComments(comments, d.blocks); // 版は上げない（本文は変わっていない。画面はカードだけ描き直す）
     d.jsonMtime = mtime;
     console.log(`[指摘の外部更新] ${rel} — ${d.comments.length} 件を読み直しました`);
   }
