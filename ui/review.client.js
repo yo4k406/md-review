@@ -97,7 +97,8 @@
   let editErr = ''; // 編集の保存に失敗したときのメッセージ
 
   function render() {
-    const orphans = comments.filter((c) => c.match.how === 'orphan');
+    // 紐づけが外れた指摘も状態の絞り込みに従う（対応済み・見送りが未対応タブに残り続けないように）
+    const orphans = comments.filter((c) => c.match.how === 'orphan' && (filter === 'all' || c.status === filter));
     const live = comments.filter((c) => c.match.how !== 'orphan');
 
     blocks.forEach((el) => {
@@ -126,7 +127,7 @@
       .filter((c) => filter === 'all' || c.status === filter)
       .sort((a, b) => (b.scope === 'doc') - (a.scope === 'doc'));
     // 編集中のカードは、状態が変わって絞り込みから外れても、ファイルから消えても出し続ける（書いた文を失わせない）
-    if (editing && !comments.some((c) => c.id === editing && (shown.includes(c) || c.match.how === 'orphan'))) {
+    if (editing && !comments.some((c) => c.id === editing && (shown.includes(c) || orphans.includes(c)))) {
       const cur = comments.find((c) => c.id === editing);
       if (cur || editSnap) shown.unshift(cur || { ...editSnap, gone: true });
     }
