@@ -1,6 +1,6 @@
 [package]
 name = "docair"
-version = "1.5.0"
+version = "1.5.1"
 description = "マークダウンを開いて段落ごとに指摘を書き込むレビューアプリ"
 edition = "2021"
 

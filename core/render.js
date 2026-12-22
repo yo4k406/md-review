@@ -8,6 +8,7 @@
  */
 import { join, dirname } from './posix-path.js';
 import { kindOf } from './kinds.js';
+import { parseFrontMatter } from './frontmatter.js';
 
 export const IMG_EXT = /\.(png|jpe?g|gif|svg|webp|avif|bmp|ico)$/i;
 
@@ -110,6 +111,16 @@ export function rewriteAnchors(html, rel, known, ids, { mediaUrl, docUrl }) {
   });
 }
 
+/** フロントマターを「項目名・値」の表にする。表にできない書き方なら、元の文字のまま等幅で出す */
+export function renderFrontMatter(raw) {
+  const rows = parseFrontMatter(raw);
+  if (!rows) return `<pre class="fm-raw">${esc(raw)}</pre>`;
+  const cell = (v) => (Array.isArray(v) ? v.map((x) => `<span class="fm-tag">${esc(x)}</span>`).join(' ') : esc(v));
+  return `<table class="fm"><tbody>${rows
+    .map(({ key, value }) => `<tr><th scope="row">${esc(key)}</th><td>${cell(value)}</td></tr>`)
+    .join('')}</tbody></table>`;
+}
+
 /**
  * ファイル1つ分の本文 HTML を作る。
  * @param blocks  splitBlocks の結果
@@ -121,10 +132,13 @@ export function renderBody(blocks, rel, { marked, known, mediaUrl, docUrl }) {
   const ids = new Set();
   // まず全ブロックを描いて見出しの id をそろえる。リンクの検査はそのあと（先にやると
   // 自分より下にある見出しを「無い」と判定してしまう）
-  const parts = blocks.map((b) => addHeadingIds(rewriteImages(marked.parse(b.raw), rel, mediaUrl), seen, ids));
+  // フロントマターは marked に渡さない（閉じの --- が見出しの記号と解釈され、中身が大きな見出しになる）
+  const parts = blocks.map((b) => (b.type === 'frontmatter'
+    ? renderFrontMatter(b.raw)
+    : addHeadingIds(rewriteImages(marked.parse(b.raw), rel, mediaUrl), seen, ids)));
   return parts
     .map((html, i) => `<section class="blk" data-idx="${i}" data-type="${blocks[i].type}">
-  <div class="blk-body">${rewriteAnchors(html, rel, known, ids, { mediaUrl, docUrl })}</div>
+  <div class="blk-body">${blocks[i].type === 'frontmatter' ? html : rewriteAnchors(html, rel, known, ids, { mediaUrl, docUrl })}</div>
   <button class="blk-add" title="この段落に指摘を書く">＋</button>
   <span class="blk-badge" hidden></span>
   <span class="blk-ai" hidden title="AIの提案があります（押すと右の一覧へ）">AI</span>

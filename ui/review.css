@@ -300,6 +300,17 @@ body.lb-on { overflow: hidden; } /* 背後の本文をスクロールさせな�
 #doc tbody tr { background: #fff; }
 #doc tbody tr:nth-child(even) { background: #FBFAF6; }
 #doc tbody tr:hover { background: #FFF7E8; }
+/* フロントマター（MD の先頭の --- で囲んだ部分）。本文の表と見分けられるよう、小さく、薄い色で出す */
+#doc table.fm { min-width: 0; font-size: 12.5px; line-height: 1.6; }
+#doc table.fm tr, #doc table.fm tr:nth-child(even), #doc table.fm tr:hover { background: #FAF9F5; }
+#doc table.fm th, #doc table.fm td { padding: 5px 12px; }
+#doc table.fm th { width: 1%; min-width: 80px; white-space: nowrap; font-weight: 500; color: var(--gray); }
+#doc table.fm td { white-space: pre-wrap; overflow-wrap: anywhere; }
+.fm-tag { display: inline-block; padding: 0 7px; margin: 1px 0; border: 1px solid var(--line); border-radius: 4px; background: #fff; }
+#doc .blk-body pre.fm-raw {
+  padding: 8px 12px; background: #FAF9F5; color: inherit; border: 1px solid var(--line); border-radius: 6px;
+  font-size: 12.5px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere;
+}
 #doc img { max-width: 100%; }
 mark.q { background: #FFE9B8; border-bottom: 2px solid var(--amber); padding: 1px 0; }
 

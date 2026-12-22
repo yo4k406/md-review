@@ -31,7 +31,7 @@ const HEADING = /^(#{1,6})\s+(.*)$/;
  * ファイルには一切書き込まない。紐づけに使う情報はすべてここで作る。
  */
 export function splitBlocks(md) {
-  const lines = md.split(/\r?\n/);
+  const lines = md.replace(/^\uFEFF/, '').split(/\r?\n/); // BOM が残ると、1行目が見出し・front matter と分からない
   const blocks = [];
   const stack = []; // 見出しパス [{level, text}]
   let i = 0;
@@ -167,6 +167,11 @@ export function relink(comments, blocks) {
   for (const b of blocks) {
     if (!byHash.has(b.hash)) byHash.set(b.hash, []);
     byHash.get(b.hash).push(b);
+  }
+  // 以前は BOM 付きの MD の先頭の見出しを、記号ごと段落（"# 概要"）として記録していた。その指摘が外れないようにする
+  if (blocks[0]?.type === 'heading') {
+    const old = sha(normalize(blocks[0].raw));
+    if (!byHash.has(old)) byHash.set(old, [blocks[0]]);
   }
 
   return comments.map((c) => {

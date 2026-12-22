@@ -104,3 +104,21 @@ test('ai-request: 観点.md の読み方と依頼文', async () => {
   assert.ok(deny.includes('Edit(**/*.md)') && deny.includes('Edit(**/*.xlsx)'));
   assert.ok(!deny.includes('Edit(**/*.json)'), 'json を禁止すると ai.json も書けなくなる');
 });
+
+test('splitBlocks: BOM 付きでも、1行目の見出しと front matter を認識する', () => {
+  for (const md of ['# 概要\n\n本文\n', '---\ntitle: x\n---\n\n# A\n', '本文だけ\r\n\r\n次\r\n']) {
+    assert.deepEqual(splitBlocks('\uFEFF' + md), splitBlocks(md), md);
+  }
+  assert.equal(splitBlocks('\uFEFF# 概要\n')[0].type, 'heading');
+});
+
+test('relink: 以前、BOM 付きの見出しを段落として記録した指摘が外れない', () => {
+  const now = splitBlocks('\uFEFF# 概要\n\n本文\n');
+  const body = now[1];
+  const old = splitBlocks('x\n\n本文\n')[0]; // 形だけ借りて、以前の記録（"# 概要" という段落）にする
+  const anchor = { ...old, content: '# 概要', hash: sha1('# 概要').slice(0, 10), type: 'para', path: [], prevHash: null, nextHash: body.hash };
+  const [c] = relink([{ id: 'c-001', status: 'open', quote: '# 概要', anchor }], now);
+  assert.equal(c.blockIndex, 0);
+  assert.equal(c.match.how, 'exact');
+  assert.equal(c.anchor.hash, now[0].hash); // 次からは今の形で一致する
+});
