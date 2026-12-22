@@ -217,20 +217,34 @@ fn list_md(state: State<AppState>, tab: String, all: Option<bool>) -> Result<fil
     })
 }
 
-/// エクスプローラーで、そのファイルを選んだ状態でフォルダを開く（ファイル自体は開かない。実行もしない）
+/// エクスプローラーに渡す引数。ファイルは選んだ状態でその場所を、フォルダは中を開く
+fn explorer_arg(p: &Path, is_dir: bool) -> String {
+    // rel から作ったパスには / が混ざる。explorer は / の混ざったパスを正しく受け取れない
+    let s = p.display().to_string().replace('/', "\\");
+    if !is_dir {
+        // /select,"<パス>" の形でないと、空白を含むパスを正しく受け取れない（Windows のパスに " は使えない）
+        format!("/select,\"{s}\"")
+    } else if s.ends_with('\\') {
+        s // ドライブの直下（C:\）。引用符で囲むと最後の \" が引用符の文字と解釈される
+    } else {
+        format!("\"{s}\"")
+    }
+}
+
+/// エクスプローラーで開く。ファイルは選んだ状態でその場所を（ファイル自体は開かない。実行もしない）、フォルダは中を開く。
+/// 空の名前は開いたフォルダ自体
 #[tauri::command]
 fn reveal_file(state: State<AppState>, tab: String, rel: String) -> Result<(), String> {
     let (root, _, _) = state.target(&tab)?;
-    let p = files::resolve(&root, &rel)?;
+    let p = if rel.is_empty() { root } else { files::resolve(&root, &rel)? };
     if !p.exists() {
-        return Err(format!("見つかりません: {rel}"));
+        return Err(format!("見つかりません: {}", p.display()));
     }
     let mut cmd = std::process::Command::new("explorer.exe");
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        // explorer は /select,"<パス>" の形でないと、空白を含むパスを正しく受け取れない（Windows のパスに " は使えない）
-        cmd.raw_arg(format!("/select,\"{}\"", p.display()));
+        cmd.raw_arg(explorer_arg(&p, p.is_dir()));
     }
     cmd.spawn().map(|_| ()).map_err(|e| format!("エクスプローラーを開けません: {e}"))
 }
@@ -741,6 +755,14 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explorer_args() {
+        // rel の / は \ に直す。ファイルは選ぶだけで、開かない
+        assert_eq!(explorer_arg(&Path::new(r"C:\my docs").join("sub/a b.exe"), false), r#"/select,"C:\my docs\sub\a b.exe""#);
+        assert_eq!(explorer_arg(Path::new(r"C:\my docs,1"), true), r#""C:\my docs,1""#);
+        assert_eq!(explorer_arg(Path::new(r"C:\"), true), r"C:\");
+    }
 
     #[test]
     fn classify_paths() {

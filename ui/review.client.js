@@ -429,23 +429,27 @@
     });
   }
 
+  /** クリップボードに入れる。入れられたら true */
+  async function copyText(text) {
+    try { await navigator.clipboard.writeText(text); return true; } catch { /* WebView2 の iframe などで使えないとき */ }
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch { /* false のまま */ }
+    ta.remove();
+    return ok;
+  }
+
   /**
    * Claude Code への依頼文をクリップボードに入れる（仕様書 §14.1 の C）。
    * ブラウザ版と、Claude Code が見つからない PC ではこの形になる
    */
   async function copyRequest(text) {
-    let ok = false;
-    try { await navigator.clipboard.writeText(text); ok = true; } catch { /* WebView2 の iframe などで使えないとき */ }
-    if (!ok) {
-      const ta = document.createElement('textarea');
-      ta.value = text;
-      ta.style.position = 'fixed';
-      ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.select();
-      try { ok = document.execCommand('copy'); } catch { ok = false; }
-      ta.remove();
-    }
+    const ok = await copyText(text);
     const head = text.split('\n')[0];
     toast(ok ? `依頼文をコピーしました。Claude Code に貼ってください：「${head}${text.includes('\n') ? ' …' : ''}」` : `コピーできませんでした。Claude Code にこう頼んでください：「${text}」`, ok ? 'ok' : '');
   }
@@ -733,25 +737,28 @@
     }
   });
 
-  /* ツリーの右クリック →「新しいタブで開く」（アプリだけ。MD・テキスト・画像のファイルと、フォルダ） */
+  /* ツリーの右クリックのメニュー（アプリだけ）。「新しいタブで開く」は MD・テキスト・画像とフォルダだけ、
+   * 「パスをコピー」「エクスプローラーで開く」はすべての行（先頭のフォルダ全体の行は、空の名前 = 開いたフォルダ自体） */
+  let hasMenu = false;
   let canNewTab = false;
   let menuRel = null;
   const menu = $('#nav-menu');
   const closeMenu = () => { menu.hidden = true; menuRel = null; };
   $('#doc-list').addEventListener('contextmenu', (e) => {
-    if (!canNewTab) return; // ブラウザ版はいつもの右クリック
+    if (!hasMenu) return; // ブラウザ版はいつもの右クリック
     const item = e.target.closest('.nav-item[data-rel]');
     const dir = !item && e.target.closest('.nav-folder > summary')?.parentElement;
-    const rel = item && ['md', 'text', 'image'].includes(item.dataset.kind) ? item.dataset.rel : dir ? dir.dataset.path : null;
+    const rel = item ? item.dataset.rel : dir ? dir.dataset.path : e.target.closest('.nav-root-row') ? '' : null;
     e.preventDefault();
-    if (!rel) return closeMenu();
+    if (rel == null) return closeMenu();
     menuRel = rel;
+    $('#nav-newtab').hidden = !(canNewTab && (dir || (item && ['md', 'text', 'image'].includes(item.dataset.kind))));
     $('#nav-newtab').textContent = dir ? 'このフォルダを新しいタブで開く' : '新しいタブで開く';
     menu.hidden = false;
     const { width, height } = menu.getBoundingClientRect();
     menu.style.left = Math.min(e.clientX, innerWidth - width - 4) + 'px';
     menu.style.top = Math.min(e.clientY, innerHeight - height - 4) + 'px';
-    $('#nav-newtab').focus();
+    menu.querySelector('button:not([hidden])').focus();
   });
   $('#nav-newtab').addEventListener('click', async () => {
     const rel = menuRel;
@@ -760,14 +767,32 @@
     const r = await fetch('/api/newtab?doc=' + encodeURIComponent(rel), { method: 'POST' }).catch(() => null);
     if (!r?.ok) console.warn('新しいタブで開けませんでした', rel, r && (await r.json().catch(() => ({}))).error);
   });
+  $('#nav-copypath').addEventListener('click', async () => {
+    const rel = menuRel;
+    closeMenu();
+    if (rel == null) return;
+    const root = $('#nav-root').getAttribute('title') || '';
+    const sep = root.includes('\\') ? '\\' : '/';
+    const path = rel ? root.replace(/[\\/]+$/, '') + sep + rel.split('/').join(sep) : root;
+    const ok = await copyText(path);
+    toast(ok ? `パスをコピーしました：${path}` : `コピーできませんでした：${path}`, ok ? 'ok' : '');
+  });
+  $('#nav-reveal').addEventListener('click', async () => {
+    const rel = menuRel;
+    closeMenu();
+    if (rel == null) return;
+    const r = await fetch('/api/reveal?doc=' + encodeURIComponent(rel), { method: 'POST' }).catch(() => null);
+    if (!r?.ok) toast(`エクスプローラーで開けませんでした：${(r && (await r.json().catch(() => ({}))).error) || rel}`);
+  });
   document.addEventListener('pointerdown', (e) => { if (!menu.hidden && !menu.contains(e.target)) closeMenu(); }, true);
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !menu.hidden) { e.stopPropagation(); closeMenu(); } }, true);
   addEventListener('blur', () => { if (!menu.hidden) closeMenu(); });
   $('#doc-list').addEventListener('scroll', () => { if (!menu.hidden) closeMenu(); });
 
   async function pullDocs() {
-    const { docs, dirs = [], truncated, limit, folder, newTab } = await (await fetch('/api/docs' + (showAll ? '?all=1' : ''))).json();
+    const { docs, dirs = [], truncated, limit, folder, newTab, menu: treeMenu } = await (await fetch('/api/docs' + (showAll ? '?all=1' : ''))).json();
     canNewTab = !!newTab;
+    hasMenu = !!treeMenu;
     $('#nav-reload').hidden = !folder; // ファイルを1つだけ開いたタブ（folder が null）には出さない
     const trunc = $('#nav-trunc');
     trunc.hidden = !truncated;

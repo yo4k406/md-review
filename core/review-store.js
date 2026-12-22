@@ -15,7 +15,8 @@
  *   io.readAiMany(rels)                 → [{ rel, text, mtime }]（あるものだけ。ツリーの件数用。無ければ件数を出さない）
  *   io.writeAi(rel, text, expect)       → { ok, mtime }（writeComments と同じ条件付きの書き込み。無ければ採用・却下は 501）
  *   io.openFile(rel)                    → 既定のアプリで開く（画像と external だけ。無ければ /api/open は 501）
- *   io.revealFile(rel)                  → エクスプローラーでそのファイルの場所を開く（ファイル自体は開かない。無ければ /api/reveal は 501）
+ *   io.revealFile(rel)                  → エクスプローラーで開く。ファイルは選んだ状態でその場所を（ファイル自体は開かない）、フォルダは中を開く。
+ *                                         空の名前は root（無ければ /api/reveal は 501）
  *   io.openInNewTab(rel)                → そのファイル（MD・テキスト・画像）かフォルダを新しいタブで開く（アプリだけ。無ければ /api/newtab は 501）
  *   io.readViewpoints()                 → root の .review/観点.md の中身か null（無ければ既定の一覧）
  *   io.defaultViewpoints()              → 既定の観点の一覧（core/viewpoints.md）の中身
@@ -197,6 +198,15 @@ export class ReviewStore {
     if (!rel) return false;
     if (kindOf(rel)) return (await this.listDocs()).includes(rel);
     return (await this.listing(true)).files.includes(rel);
+  }
+
+  /** ツリーに出るフォルダか（「すべて表示」のときだけ出る空のフォルダも含める） */
+  async #isTreeDir(rel) {
+    if (!rel) return false;
+    const inside = (f) => f.startsWith(rel + '/');
+    if ((await this.listing(false)).files.some(inside)) return true;
+    const all = await this.listing(true);
+    return all.files.some(inside) || all.dirs.includes(rel);
   }
 
   /** ツリーに出すファイル・フォルダの追加・削除・改名があったとき */
@@ -651,14 +661,15 @@ export class ReviewStore {
 
   async #handle(url, method, body) {
     if (url.pathname === '/api/docs') {
-      const newTab = !!this.io.openInNewTab && !this.single; // ツリーの右クリック「新しいタブで開く」を出すか
+      const menu = !!this.io.openInNewTab; // ツリーの右クリックで独自のメニューを出すか（アプリだけ。ブラウザ版は普通のメニュー）
+      const newTab = menu && !this.single; // そのメニューに「新しいタブで開く」を出すか
       if (url.searchParams.get('all') !== '1') {
         const docs = await this.docIndex();
-        return [200, { root: this.root, docs, folder: this.folderStat, newTab }];
+        return [200, { root: this.root, docs, folder: this.folderStat, newTab, menu }];
       }
       const { dirs, truncated } = await this.listing(true);
       const docs = await this.docIndex(true);
-      return [200, { root: this.root, docs, folder: this.folderStat, dirs, truncated, limit: LIST_LIMIT, newTab }];
+      return [200, { root: this.root, docs, folder: this.folderStat, dirs, truncated, limit: LIST_LIMIT, newTab, menu }];
     }
 
     // ツリーの ⟳：一覧を作り直し、開いているファイルの更新時刻も確かめ直す（監視の取りこぼし対策）。
@@ -675,11 +686,7 @@ export class ReviewStore {
       const rel = url.searchParams.get('doc') || '';
       const files = (await this.listing(false)).files;
       const isFile = files.includes(rel) && ['md', 'text', 'image'].includes(kindOf(rel));
-      // フォルダは、中にツリーに出るものがあるか（「すべて表示」のときだけ出る空のフォルダも含める）
-      const inside = (f) => f.startsWith(rel + '/');
-      const isDir = !!rel && !isFile && (files.some(inside)
-        || (await (async () => { const a = await this.listing(true); return a.files.some(inside) || a.dirs.includes(rel); })()));
-      if (!isFile && !isDir) return [400, { error: 'このファイルは新しいタブで開けません' }];
+      if (!isFile && !(await this.#isTreeDir(rel))) return [400, { error: 'このファイルは新しいタブで開けません' }];
       try {
         await this.io.openInNewTab(rel);
         return [200, { ok: true }];
@@ -708,12 +715,10 @@ export class ReviewStore {
     }
 
     const rel = url.searchParams.get('doc');
-    if (!(await this.canShow(rel))) return [400, { error: 'doc を指定してください' }];
 
-    if (url.pathname === '/api/ai/run' && method === 'POST') return this.#startRun(rel, parseBody(body));
-
-    // エクスプローラーでそのファイルの場所を開く（ファイル自体は開かない。実行もしない）
+    // エクスプローラーで開く。ファイルはその場所を（ファイル自体は開かない。実行もしない）、フォルダは中を開く
     if (url.pathname === '/api/reveal' && method === 'POST') {
+      if (!(await this.canShow(rel)) && !(await this.#isTreeDir(rel))) return [400, { error: 'doc を指定してください' }];
       if (!this.io.revealFile) return [501, { error: 'この環境では開けません' }];
       try {
         await this.io.revealFile(rel);
@@ -722,6 +727,11 @@ export class ReviewStore {
         return [500, { error: String(e?.message || e) }];
       }
     }
+
+    if (!(await this.canShow(rel))) return [400, { error: 'doc を指定してください' }];
+
+    if (url.pathname === '/api/ai/run' && method === 'POST') return this.#startRun(rel, parseBody(body));
+
     // 表に無いファイル（「すべて表示」で出たもの）は、ファイル名を出すだけ。指摘は書けない
     if (!kindOf(rel) && rel !== FOLDER) {
       if (url.pathname === '/api/state' && method === 'GET') return [200, { version: 0, comments: [], blocks: 0 }];

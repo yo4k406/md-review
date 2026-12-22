@@ -175,9 +175,9 @@ test('store: 「すべて表示」では表に無いファイルと空のフォ�
   };
   const s = new ReviewStore({ root: 'R', io, marked, mediaUrl: (r) => '/media/' + r });
 
-  // オフ（今まで通り）の応答には dirs などを足さない。folder はフォルダ全体の件数（仕様書 §13）、newTab は右クリックで新しいタブを出すか
+  // オフ（今まで通り）の応答には dirs などを足さない。folder はフォルダ全体の件数（仕様書 §13）、newTab・menu は右クリックのメニューの出し分け
   const [, off] = await api(s, '/api/docs');
-  assert.deepEqual(Object.keys(off), ['root', 'docs', 'folder', 'newTab']);
+  assert.deepEqual(Object.keys(off), ['root', 'docs', 'folder', 'newTab', 'menu']);
   assert.deepEqual(off.docs.map((d) => d.rel), ['a.md']);
 
   const [, on] = await api(s, '/api/docs?all=1');
@@ -191,7 +191,11 @@ test('store: 「すべて表示」では表に無いファイルと空のフォ�
   assert.match(await s.renderBody('tool.exe'), /id="reveal"/);
   assert.equal((await api(s, '/api/reveal?doc=tool.exe', 'POST'))[0], 200);
   assert.equal((await api(s, '/api/reveal?doc=../x.exe', 'POST'))[0], 400); // 一覧に無いもの
-  assert.deepEqual(revealed, ['tool.exe']);
+  // フォルダ（空のものも）と、開いたフォルダ自体（空の名前）も開ける
+  for (const rel of ['src', 'empty', '', 'a.md']) assert.equal((await api(s, '/api/reveal?doc=' + rel, 'POST'))[0], 200, rel);
+  for (const rel of ['sr', 'nope', '..']) assert.equal((await api(s, '/api/reveal?doc=' + rel, 'POST'))[0], 400, rel);
+  assert.equal((await api(s, '/api/reveal', 'POST'))[0], 400);
+  assert.deepEqual(revealed, ['tool.exe', 'src', 'empty', '', 'a.md']);
 });
 
 test('build-skill: node_modules を持たず、marked と mermaid は scripts/vendor/ に入る', async () => {

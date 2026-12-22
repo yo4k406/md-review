@@ -627,6 +627,7 @@ test('review-store: ⟳（/api/reload）で一覧を作り直し、開いてい�
 test('review-store: 新しいタブで開く（/api/newtab）は MD・テキスト・画像とフォルダだけ。io が無ければ 501', async () => {
   const f = fakeFs({ 'a.md': MD, 'sub/b.txt': 'x', 'c.docx': '' });
   assert.equal((await api(make(f), '/api/docs'))[1].newTab, false);
+  assert.equal((await api(make(f), '/api/docs'))[1].menu, false); // ブラウザ版はいつもの右クリック
   assert.equal((await api(make(f), '/api/newtab?doc=a.md', 'POST'))[0], 501);
   const opened = [];
   const s = new ReviewStore({ root: 'R', firstDoc: null, io: { ...f.io, openInNewTab: async (rel) => opened.push(rel) }, marked, mediaUrl: (r) => r, statEveryMs: 0 });
@@ -634,7 +635,8 @@ test('review-store: 新しいタブで開く（/api/newtab）は MD・テキス�
   for (const rel of ['a.md', 'sub/b.txt', 'sub']) assert.equal((await api(s, '/api/newtab?doc=' + encodeURIComponent(rel), 'POST'))[0], 200, rel);
   for (const rel of ['c.docx', 'nope.md', 'su', '']) assert.equal((await api(s, '/api/newtab?doc=' + encodeURIComponent(rel), 'POST'))[0], 400, rel);
   assert.deepEqual(opened, ['a.md', 'sub/b.txt', 'sub']);
-  // ファイルを1つだけ開いたタブにはツリーが無いので出さない
+  // ファイルを1つだけ開いたタブには「新しいタブで開く」を出さない（パスのコピーなどのメニューは出す）
   const one = new ReviewStore({ root: 'R', firstDoc: 'a.md', single: true, io: { ...f.io, openInNewTab: async () => {} }, marked, mediaUrl: (x) => x, statEveryMs: 0 });
   assert.equal((await api(one, '/api/docs'))[1].newTab, false);
+  assert.equal((await api(one, '/api/docs'))[1].menu, true);
 });

@@ -25,15 +25,16 @@ function openWithDefaultApp(abs) {
   spawn(cmd, args, { detached: true, stdio: 'ignore' }).unref();
 }
 
-/** エクスプローラーで、そのファイルを選んだ状態でフォルダを開く（ファイル自体は開かない。実行もしない） */
+/** エクスプローラーで開く。ファイルは選んだ状態でその場所を（ファイル自体は開かない。実行もしない）、フォルダは中を開く */
 function revealInExplorer(abs) {
   if (process.env.DOCAIR_NO_OPEN) return console.log(`[場所を開く] ${abs}`);
   const { spawn } = require('node:child_process');
+  const isDir = fs.statSync(abs).isDirectory();
   if (process.platform === 'win32') {
     // explorer は /select,"<パス>" の形でないと、空白を含むパスを正しく受け取れない（Windows のパスに " は使えない）
-    spawn('explorer.exe', [`/select,"${abs}"`], { detached: true, stdio: 'ignore', windowsVerbatimArguments: true }).unref();
+    spawn('explorer.exe', [!isDir ? `/select,"${abs}"` : abs.endsWith('\\') ? abs : `"${abs}"`], { detached: true, stdio: 'ignore', windowsVerbatimArguments: true }).unref();
   } else {
-    spawn(process.platform === 'darwin' ? 'open' : 'xdg-open', [path.dirname(abs)], { detached: true, stdio: 'ignore' }).unref();
+    spawn(process.platform === 'darwin' ? 'open' : 'xdg-open', [isDir ? abs : path.dirname(abs)], { detached: true, stdio: 'ignore' }).unref();
   }
 }
 
@@ -284,8 +285,8 @@ const io = {
     openWithDefaultApp(abs);
   },
   revealFile: (rel) => {
-    const abs = path.resolve(root, rel);
-    if (!abs.startsWith(root + path.sep) || !fs.existsSync(abs)) throw new Error(`開けません: ${rel}`);
+    const abs = path.resolve(root, rel); // 空の名前は root
+    if ((rel && !abs.startsWith(root + path.sep)) || !fs.existsSync(abs)) throw new Error(`開けません: ${rel}`);
     revealInExplorer(abs);
   },
   // 下見の観点（仕様書 §14.2）。ブラウザ版は Claude Code を起動しない（runClaude が無い）ので、依頼文のコピーになる
