@@ -640,3 +640,35 @@ test('review-store: 新しいタブで開く（/api/newtab）は MD・テキス�
   assert.equal((await api(one, '/api/docs'))[1].newTab, false);
   assert.equal((await api(one, '/api/docs'))[1].menu, true);
 });
+
+test('review-store: 本文だけの差し替え（/api/page）は、本文と指摘を1回で返す。外部変更は読み直し、消えたファイルは既定のファイルになる', async () => {
+  const fs = fakeFs({ 'a.md': '# 題A\n\n本文A\n', 'b.md': '# 題B\n\n本文B\n' });
+  const store = new ReviewStore({ root: 'C:\\r', io: fs.io, marked });
+  const page = (doc) => store.handle(new URL(`http://x/api/page?doc=${encodeURIComponent(doc)}`), 'GET');
+  const post = await store.handle(new URL('http://x/api/comments?doc=b.md'), 'POST', JSON.stringify({ blockIndex: 1, body: '直す' }));
+  assert.equal(post[0], 200);
+
+  const [status, b] = await page('b.md');
+  assert.equal(status, 200);
+  assert.equal(b.doc, 'b.md');
+  assert.equal(b.title, 'b.md');
+  assert.match(b.html, /本文B/);
+  assert.deepEqual(b.state.comments.map((c) => c.body), ['直す']);
+
+  const [, a] = await page('a.md');
+  assert.match(a.html, /本文A/);
+  assert.deepEqual(a.state.comments, []);
+
+  // 開いたことのあるファイルが外で変わっていれば、新しい本文と新しい版を返す
+  fs.writeMd('b.md', '# 題B\n\n直した本文\n');
+  const [, b2] = await page('b.md');
+  assert.match(b2.html, /直した本文/);
+  assert.notEqual(b2.state.version, b.state.version);
+
+  const [, folder] = await page('');
+  assert.equal(folder.doc, '');
+  assert.match(folder.title, /フォルダ全体/);
+
+  const [, gone] = await page('無い.md');
+  assert.equal(gone.doc, 'a.md');
+});

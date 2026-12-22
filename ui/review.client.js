@@ -1,8 +1,10 @@
 (() => {
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
-  const DOC = document.body.dataset.doc;
-  const IS_FOLDER = DOC === ''; // 開いたフォルダ全体（仕様書 §13）
+  // ファイルを切り替えても画面は読み直さず、本文だけを差し替える（showDoc）。DOC・blocks などはそのとき入れ替わるので、
+  // await をまたぐ処理は、始めたときの DOC を控えておいて比べること
+  let DOC = document.body.dataset.doc;
+  let IS_FOLDER = DOC === ''; // 開いたフォルダ全体（仕様書 §13）
   const q = (p) => p + (p.includes('?') ? '&' : '?') + 'doc=' + encodeURIComponent(DOC);
   const api = (p, opt) => fetch(q(p), { headers: { 'Content-Type': 'application/json' }, ...opt }).then((r) => r.json());
   /** 指摘を変える操作。失敗（書き込めない・競合・見つからない）を { ok:false, error } で返す。
@@ -52,28 +54,41 @@
   const EDITING = 'docair.editing';
   const COMPOSER = 'docair.composer';
   const editKey = (id) => [DOC, 'edit', id].join('\u0000');
-  let editing = (() => {
+  function savedEditing() {
     const [doc, id] = (sessionStorage.getItem(EDITING) || '').split('\u0000');
     return doc === DOC && id ? id : null;
-  })();
+  }
+  let editing = savedEditing();
 
-  const blocks = $$('.blk');
+  let blocks = $$('.blk');
   const composer = $('#composer');
 
   /* ---------- 取得と描画 ---------- */
-  let reloadPending = false; // 拡大表示中に版が変わったら、閉じるまでリロードを待つ
+  let reloadPending = false; // 拡大表示中に版が変わったら、閉じるまで差し替えを待つ
+  let gen = 0; // 本文を差し替えるたびに増える。差し替える前に始めた処理の結果を捨てるため
+  let loading = false; // 差し替える本文を取りに行っている最中か
 
   // 宣言より前（pull やキー操作）から見るので、巻き上げされる関数宣言にしておく
   function lightboxOpen() { return !$('#lb').hidden; }
 
   async function pull() {
+    const g = gen;
     const s = await api('/api/state');
+    if (g !== gen || loading) return; // 待つ間に本文が差し替わった（差し替わる）。前のファイルの指摘を出さない
     if (version !== null && s.version !== version) {
-      // MD か指摘が外部で変わった。拡大表示を開いている最中に消すと作業を中断させるので待つ
+      // MD が外部で変わった。拡大表示を開いている最中に消すと作業を中断させるので待つ
       if (lightboxOpen()) { reloadPending = true; return; }
-      return location.reload();
+      // 入力欄で変換している途中も待つ（版は変わったままなので、次の確認でまたここに来る）
+      if (composing && document.activeElement?.tagName === 'TEXTAREA') return;
+      return refreshDoc();
     }
     if (!Array.isArray(s.comments)) return; // 答えられなかった。次の確認で取り直す
+    applyState(s);
+    pullDocs();
+  }
+
+  /** /api/state の答えを画面に出す */
+  function applyState(s) {
     version = s.version;
     comments = s.comments;
     ai = s.ai && Array.isArray(s.ai.proposals) ? s.ai : { summary: null, proposals: [] };
@@ -89,7 +104,6 @@
     // 変換の途中なら次の確認まで待つ
     const json = JSON.stringify([comments, ai, aiLocked()]);
     if (!(editing || aiMode) || (json !== lastJson && !composing)) { render(); lastJson = json; }
-    pullDocs();
   }
   let lastJson = '';
   let composing = false;
@@ -186,9 +200,10 @@
   let aiFilter = 'proposed';
   /** 開いている採用・却下の入力欄 { id, kind: 'adopt' | 'reject' }。編集中の指摘と同じく、外部変更で描き直しても保つ */
   const AI_MODE = 'docair.aiMode';
-  let aiMode = (() => {
+  function savedAiMode() {
     try { const m = JSON.parse(sessionStorage.getItem(AI_MODE) || 'null'); return m && m.doc === DOC ? m : null; } catch { return null; }
-  })();
+  }
+  let aiMode = savedAiMode();
   let aiErr = '';
   let aiBusy = false;
   const aiKey = (id, kind) => [DOC, 'ai', kind, id].join('\u0000');
@@ -301,10 +316,11 @@
   async function aiAct(id, op, payload) {
     if (aiBusy) return false; // キーの押しっぱなしで二重に送らない
     aiBusy = true;
+    const doc = DOC;
     const r = await change(`/api/ai/${encodeURIComponent(id)}/${op}`, { method: 'POST', body: JSON.stringify(payload || {}) });
     aiBusy = false;
     if (!r.ok) {
-      if (aiMode && aiMode.id === id) { aiErr = `${r.error} ${SAVE_HINT}`; render(); }
+      if (DOC === doc && aiMode && aiMode.id === id) { aiErr = `${r.error} ${SAVE_HINT}`; render(); }
       else toast(`${r.error}`);
       return false;
     }
@@ -352,10 +368,12 @@
   async function submitAi(id, kind, text) {
     const v = text.trim();
     if (kind === 'adopt' && !v) { aiErr = '本文が空です。'; return render(); }
+    const doc = DOC;
+    const key = aiKey(id, kind);
     const ok = await aiAct(id, kind, kind === 'adopt' ? { body: v } : { reason: v });
     if (!ok) return;
-    writeDraft(aiKey(id, kind), '');
-    setAiMode(null);
+    writeDraft(key, '');
+    if (DOC === doc) setAiMode(null);
     if (kind === 'adopt') toast(`指摘 ${ok.id} にしました（未対応に入りました）`, 'ok');
     pull();
   }
@@ -592,8 +610,15 @@
     const c = comments.find((x) => x.id === id);
     if (body && c && body !== c.body) {
       savingEdit = true;
+      const doc = DOC;
+      const key = editKey(id);
       const r = await change(`/api/comments/${id}`, { method: 'PATCH', body: JSON.stringify({ body }) });
       savingEdit = false;
+      if (DOC !== doc) {
+        // 保存している間に別のファイルへ移った。いまの画面の編集には触らない
+        if (r.ok) writeDraft(key, ''); else toast(`${doc} の指摘 ${id}：${r.error}`);
+        return;
+      }
       if (!r.ok) {
         // 閉じない。文面は下書きに残っている
         editErr = `${r.error} ${SAVE_HINT}`;
@@ -614,14 +639,37 @@
 
   // 今いるファイルの親は開いておく（閉じたままだと居場所が分からない）。
   // 以降は openDirs だけを見るので、ユーザーが畳んだら畳んだままになる
-  (() => {
+  function openParents() {
     let path = '';
     for (const seg of DOC.split('/').slice(0, -1)) {
       path = path ? path + '/' + seg : seg;
       openDirs.add(path);
     }
     saveDirs();
-  })();
+  }
+  openParents();
+
+  /** ツリーの、いま開いているファイルの行に色を付ける。描き直さずに付け替える（スクロール位置とフォーカスを保つ） */
+  function markCurrent() {
+    let cur = null;
+    $$('#doc-list .nav-item').forEach((a) => {
+      const on = (a.dataset.rel ?? '') === DOC; // 先頭のフォルダ全体の行には data-rel が無い
+      a.classList.toggle('on', on);
+      if (on) cur = a;
+    });
+    return cur;
+  }
+
+  /** 本文のリンクや「戻る」で移ったとき、ツリーの行が見える位置に無ければ見せる（ツリーで押したときは動かない） */
+  function revealCurrent() {
+    const cur = markCurrent();
+    if (!cur) return;
+    for (let d = cur.closest('details'); d; d = d.parentElement.closest('details')) d.open = true;
+    const box = $('#doc-list');
+    const b = box.getBoundingClientRect();
+    const r = cur.getBoundingClientRect();
+    if (r.bottom <= b.top || r.top >= b.bottom) box.scrollTop += r.top - b.top - b.height / 3;
+  }
 
   /** dirs は空のフォルダ（「すべて表示」のときだけ）。ファイルが無くてもフォルダとして出す */
   function buildTree(list, dirs = []) {
@@ -658,7 +706,7 @@
     const root = $('#nav-root').getAttribute('title') || '';
     const name = root.split(/[\\/]/).filter(Boolean).pop() || root;
     const badge = folder.total ? `<span class="n ${folder.open ? '' : 'done'}">${folder.open || '✓'}</span>` : '';
-    return `<a class="nav-item nav-root-row ${IS_FOLDER ? 'on' : ''}" href="/?doc=" title="このフォルダ全体への指摘（資料の揃え方・足りない資料など）">
+    return `<a class="nav-item nav-root-row" href="/?doc=" title="このフォルダ全体への指摘（資料の揃え方・足りない資料など）">
       <span class="ico ico-dir"></span><span class="nm">${esc(name)}<small>（フォルダ全体）</small></span>${aiBadge(folder.ai)}${badge}</a>`;
   }
 
@@ -673,7 +721,7 @@
         f.kind === 'external' && f.icon
           ? `<img class="ico-app" src="${esc(f.icon)}" alt="">`
           : `<span class="ico ${{ image: 'ico-img', text: 'ico-txt', external: 'ico-ext', other: 'ico-other' }[f.kind] || 'ico-md'}"></span>`;
-      html += `<a class="nav-item ${f.kind === 'other' ? 'other' : ''} ${f.rel === DOC ? 'on' : ''}" href="/?doc=${encodeURIComponent(f.rel)}"
+      html += `<a class="nav-item ${f.kind === 'other' ? 'other' : ''}" href="/?doc=${encodeURIComponent(f.rel)}"
         data-rel="${esc(f.rel)}" data-kind="${esc(f.kind || '')}" style="${pad}">${ico}<span class="nm" title="${esc(f.rel)}">${esc(f.name)}</span>${aiBadge(f.ai)}${badge}</a>`;
     }
     // 空のフォルダは後から足すので、名前順に並べ直す
@@ -702,11 +750,10 @@
         saveDirs();
       })
     );
-    // 狭い画面では一覧が本文に重なるので、選んだら畳んだ状態で開き直す
-    if (innerWidth < 1000)
-      $$('#doc-list .nav-item').forEach((a) =>
-        a.addEventListener('click', () => localStorage.setItem('docair.navHidden', '1'))
-      );
+    // 狭い画面では一覧が本文に重なるので、選んだら畳む
+    $$('#doc-list .nav-item').forEach((a) =>
+      a.addEventListener('click', () => { if (innerWidth < 1000) togglePane('nav', true); })
+    );
   }
 
   let docsHtml = null; // 直前のツリーHTML。同じなら描き直さない（scrollTop が 0 に戻るため）
@@ -728,7 +775,7 @@
     try {
       await fetch('/api/reload', { method: 'POST' });
       docsHtml = null; // 同じ HTML でも描き直す
-      await pull(); // 表示中のファイルが変わっていれば、ここで画面ごと読み直す
+      await pull(); // 表示中のファイルが変わっていれば、ここで本文を差し替える
     } catch (err) {
       console.warn('一覧を読み直せませんでした', err);
     } finally {
@@ -805,6 +852,7 @@
       box.innerHTML = html;
       box.scrollTop = top;
       bindTree();
+      markCurrent();
     }
     const totalOpen = docs.reduce((a, d) => a + d.open, 0) + (folder?.open || 0);
     const files = docs.filter((d) => d.open > 0).length;
@@ -916,14 +964,19 @@
     if (s.err) showComposerErr(s.err);
   }
 
-  function closeComposer() {
+  /** 入力欄をしまう。開いていたことの控えは残す（本文を差し替えたあと reopenComposer で開き直す） */
+  function hideComposer() {
     writeDraft(draftId, $('#composer-body').value.trim()); // 閉じても文面は捨てない
-    sessionStorage.removeItem(COMPOSER);
     draftId = null;
     composer.hidden = true;
     $('#composer-err').hidden = true;
-    $$('.blk.sel').forEach((el) => el.classList.remove('sel'));
     pending = null;
+  }
+
+  function closeComposer() {
+    hideComposer();
+    sessionStorage.removeItem(COMPOSER);
+    $$('.blk.sel').forEach((el) => el.classList.remove('sel'));
     markDrafts();
   }
 
@@ -933,15 +986,21 @@
     if (!body || !pending) return closeComposer();
     if (saving) return; // キーの押しっぱなしで二重に送らない
     saving = true;
+    const doc = DOC;
+    const id = draftId;
     const r = await change('/api/comments', { method: 'POST', body: JSON.stringify({ ...pending, body }) });
     saving = false;
     if (!r.ok) {
-      showComposerErr(`${r.error} ${SAVE_HINT}`); // 閉じない。文面は下書きに残っている
+      // 閉じない。文面は下書きに残っている
+      if (draftId === id) showComposerErr(`${r.error} ${SAVE_HINT}`);
+      else toast(`${doc || 'フォルダ全体'} への指摘：${r.error}`); // 保存している間に別のファイルへ移った
       return;
     }
-    writeDraft(draftId, ''); // 保存できたら下書きは要らない
-    draftId = null;
-    closeComposer();
+    writeDraft(id, ''); // 保存できたら下書きは要らない
+    if (draftId === id) {
+      draftId = null;
+      closeComposer();
+    } else if (DOC === doc) markDrafts();
     pull();
   }
 
@@ -950,7 +1009,7 @@
     e.stopPropagation();
     openComposer('doc', null, e.currentTarget.getBoundingClientRect());
   });
-  blocks.forEach((el, idx) => {
+  const bindBlocks = () => blocks.forEach((el, idx) => {
     $('.blk-add', el).addEventListener('click', (e) => {
       e.stopPropagation();
       openComposer(idx, null, el.getBoundingClientRect());
@@ -1011,7 +1070,9 @@
 
   $('#composer-save').addEventListener('click', save);
   $('#composer-cancel').addEventListener('click', closeComposer);
-  // 打っている途中で画面が自動リロードされても消えないよう、都度控える
+  for (const [ev, on] of [['compositionstart', true], ['compositionend', false]])
+    $('#composer-body').addEventListener(ev, () => { composing = on; });
+  // 打っている途中で本文が差し替わっても消えないよう、都度控える
   $('#composer-body').addEventListener('input', () => writeDraft(draftId, $('#composer-body').value.trim()));
   $('#composer-body').addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) save();
@@ -1092,7 +1153,7 @@
   const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
   // 表は横スクロールできる枠で包む（はみ出しても本文レイアウトが崩れないように）
-  $$('#doc table').forEach((t) => {
+  const wrapTables = () => $$('#doc table').forEach((t) => {
     if (t.parentElement?.classList.contains('tbl')) return;
     const w = document.createElement('div');
     w.className = 'tbl';
@@ -1196,6 +1257,8 @@
 
   function buildOutline() {
     const html = [];
+    outline.length = 0;
+    spyCur = null;
     blocks.forEach((blk, idx) => {
       const h = blk.querySelector('.blk-body > h1, .blk-body > h2, .blk-body > h3, .blk-body > h4');
       if (!h) return;
@@ -1203,11 +1266,12 @@
       html.push(`<a class="ol-item lv${h.tagName[1]}" data-idx="${idx}" title="${esc(text)}">${esc(text)}</a>`);
       outline.push({ blk, idx });
     });
-    if (!html.length) return; // 見出しがないファイルでは欄ごと出さない
+    // 見出しがないファイルでは欄ごと出さない
+    $('#outline').hidden = !html.length;
+    $('#nav-split').hidden = !html.length;
+    if (!html.length) return $('#outline-list').replaceChildren();
     $('#outline-doc').textContent = DOC.split('/').pop();
     $('#outline-doc').title = DOC;
-    $('#outline').hidden = false;
-    $('#nav-split').hidden = false;
     $('#outline-list').innerHTML = html.join('');
     $$('#outline-list .ol-item').forEach((a) =>
       a.addEventListener('click', () => {
@@ -1227,6 +1291,7 @@
     spyQueued = true;
     requestAnimationFrame(() => {
       spyQueued = false;
+      if (!outline.length) return; // 待つ間に見出しの無いファイルへ移った
       let cur = outline[0].idx;
       for (const t of outline) {
         if (t.blk.getBoundingClientRect().top > 80) break;
@@ -1249,7 +1314,7 @@
   addEventListener('scroll', spyOutline);
 
   /* ---------- MD の中のリンク ----------
-   * 別ファイルへのリンクはサーバ側で /?doc=... に書き換えてあるので素直に飛ぶ。
+   * 別ファイルへのリンクはサーバ側で /?doc=... に書き換えてあり、本文だけを差し替えて移る（showDoc）。
    * ページ内アンカー（#見出し）は、見出しに振った id を手がかりに自分で飛ばす。
    * ブラウザ任せだと見出しが画面の上端に張り付くだけで、どこへ来たのか分からない。
    * 飛べないアンカーはサーバ側で無効リンクにしてあるので、ここには来ない。 */
@@ -1272,25 +1337,174 @@
     e.preventDefault();
     const hash = a.getAttribute('href') || '';
     if (!jumpToHash(hash)) return;
-    // 外部で MD が変わってリロードされても同じ位置に戻れるよう URL に残す。
+    // 開き直しても同じ位置に戻れるよう URL に残す。
     // 履歴は増やさない — 「戻る」でファイル一覧まで遡られると読んでいた位置を失う
-    history.replaceState(null, '', location.pathname + location.search + hash);
+    history.replaceState(history.state, '', location.pathname + location.search + hash);
   });
 
-  /* 別ファイルの見出しに飛んできた場合（/?doc=x.md#見出し）。
-   * 読み込み直後は mermaid の描画や画像の読み込みでページの高さが動き、
+  /* 別ファイルの見出しに飛んできた場合（/?doc=x.md#見出し）と、「戻る」で前の位置に戻る場合。
+   * 表示した直後は mermaid の描画や画像の読み込みでページの高さが動き、
    * 一度合わせただけでは位置がずれる。落ち着くまで何度か合わせ直す。
-   * ただし自分でスクロールし始めたら手を引く（読んでいる位置を奪わない）。 */
-  if (location.hash) {
-    let handsOff = false;
-    const settle = () => { if (!handsOff) jumpToHash(location.hash, 'auto'); };
-    for (const ev of ['wheel', 'touchstart', 'keydown']) {
-      addEventListener(ev, () => { handsOff = true; }, { passive: true, once: true });
-    }
-    requestAnimationFrame(() => jumpToHash(location.hash, 'auto'));
-    addEventListener('load', settle);
-    for (const t of [400, 1200, 2500]) setTimeout(settle, t);
+   * ただし自分で操作し始めたら手を引く（読んでいる位置を奪わない）。 */
+  let settling = null;
+  function settle(fn) {
+    settling = fn;
+    if (!fn) return;
+    fn();
+    for (const t of [400, 1200, 2500]) setTimeout(() => { if (settling === fn) fn(); }, t);
   }
+  for (const ev of ['wheel', 'touchstart', 'keydown', 'pointerdown'])
+    addEventListener(ev, () => { settling = null; }, { passive: true, capture: true });
+  addEventListener('load', () => settling?.());
+
+  /* ---------- ファイルの切り替え ----------
+   * 画面を読み直さず、本文・見出し・指摘だけを差し替える（ツリーのスクロール位置や開閉、パネルはそのまま残る）。
+   * 本文と指摘は /api/page が1回で返すので、前のファイルの指摘が新しい本文に付くことはない。 */
+  const defaults = { hint: $('.bar .hint').textContent, add: $('#doc-add').textContent, addTitle: $('#doc-add').title };
+  let showSeq = 0;
+
+  /**
+   * @param {string} doc 開くファイル（空ならフォルダ全体）
+   * @param {{hash?: string, entry?: number}} [o] entry は「戻る」「進む」で来たときの履歴の番号
+   */
+  async function showDoc(doc, { hash = '', entry = null } = {}) {
+    const n = ++showSeq;
+    loading = true;
+    let p;
+    try {
+      const r = await fetch('/api/page?doc=' + encodeURIComponent(doc));
+      p = await r.json();
+      if (!r.ok) throw new Error(p.error || r.status);
+    } catch (e) {
+      if (n !== showSeq) return;
+      loading = false;
+      return toast(`開けませんでした：${doc || 'フォルダ全体'} — ${e?.message || e}`);
+    }
+    if (n !== showSeq) return; // 待つ間に別のファイルが選ばれた
+    loading = false;
+    if (p.doc == null) return location.reload(); // 開けるファイルが無くなった
+    const same = p.doc === DOC;
+    ys.set(curEntry, scrollY);
+    if (entry != null) curEntry = entry;
+    else if (!same) {
+      curEntry = Date.now();
+      history.pushState({ doc: p.doc, entry: curEntry }, '', urlOf(p.doc, p.doc === doc ? hash : ''));
+    }
+    const back = entry != null ? ys.get(entry) : undefined;
+    swap(p);
+    if (back != null) settle(() => scrollTo(0, back));
+    else if (hash && p.doc === doc) settle(() => jumpToHash(hash, 'auto'));
+    else if (!same) scrollTo(0, 0);
+    reopenComposer();
+  }
+
+  /** 開いているファイルが外部で変わったとき。読んでいる位置を保ったまま本文を差し替える */
+  async function refreshDoc() {
+    if (loading) return;
+    const n = ++showSeq;
+    loading = true;
+    let p = null;
+    try {
+      const r = await fetch(q('/api/page'));
+      if (r.ok) p = await r.json();
+    } catch (e) {
+      console.warn('本文を読み直せませんでした', e); // 次の確認でまた試す
+    }
+    if (n !== showSeq) return; // 待つ間に別のファイルが選ばれた
+    loading = false;
+    if (!p) return;
+    if (p.doc !== DOC) return location.reload(); // 開いていたファイルが消えた。既定のファイルを開き直す
+    if (lightboxOpen()) { reloadPending = true; return; }
+    const at = readingAt();
+    swap(p);
+    keepReading(at);
+    reopenComposer();
+  }
+
+  /** いま画面の上端で読んでいる段落。本文が変わっても同じ段落に戻せるよう、中身と位置を控える */
+  const blkText = (el) => $('.blk-body', el)?.textContent ?? '';
+  function readingAt() {
+    const idx = blocks.findIndex((el) => el.getBoundingClientRect().bottom > 52);
+    return idx < 0 ? { y: scrollY } : { y: scrollY, idx, text: blkText(blocks[idx]), top: blocks[idx].getBoundingClientRect().top };
+  }
+  function keepReading(at) {
+    if (at.y === 0) return scrollTo(0, 0);
+    if (at.idx == null) return scrollTo(0, at.y);
+    // 中身が同じ段落のうち、元の番号に近いもの。無ければ（その段落が直された）同じ番号
+    let hit = -1;
+    blocks.forEach((el, i) => {
+      if (blkText(el) === at.text && (hit < 0 || Math.abs(i - at.idx) < Math.abs(hit - at.idx))) hit = i;
+    });
+    const el = blocks[hit < 0 ? Math.min(at.idx, blocks.length - 1) : hit];
+    if (!el) return;
+    scrollTo(0, scrollY + el.getBoundingClientRect().top - at.top);
+  }
+
+  /** 本文と指摘を差し替える。await を挟まず一度に入れ替える */
+  function swap(p) {
+    const same = p.doc === DOC;
+    settle(null);
+    reloadPending = false;
+    closeLightbox();
+    closeMenu();
+    hideSelBtn();
+    if (!composer.hidden) hideComposer();
+    gen++;
+    version = null;
+    lastJson = '';
+    composing = false;
+    if (!same) {
+      DOC = p.doc;
+      IS_FOLDER = DOC === '';
+      document.body.dataset.doc = DOC;
+      document.title = `レビュー — ${p.title}`;
+      $('#cur').textContent = DOC;
+      dlg.hidden = true;
+      editing = savedEditing();
+      editSnap = null;
+      editErr = '';
+      aiMode = savedAiMode();
+      aiErr = '';
+      origOpen.clear();
+      lastSumHtml = null;
+      filter = 'open';
+      aiFilter = 'proposed';
+      $$('#pane-cmts > .tabs button').forEach((b) => b.classList.toggle('on', b.dataset.f === filter));
+      $('#side').scrollTop = 0;
+      $('#outline').scrollTop = 0;
+      openParents();
+    }
+    $('#doc').innerHTML = p.html;
+    blocks = $$('.blk');
+    setupDoc();
+    applyState(p.state);
+    if (!same) revealCurrent();
+    pullDocs();
+  }
+
+  /* 履歴。「戻る」「進む」でも本文だけを差し替え、読んでいた位置に戻す */
+  const ys = new Map(); // 履歴の番号 -> スクロール位置
+  let curEntry = history.state?.entry ?? Date.now();
+  const urlOf = (doc, hash = '') => `${location.pathname}?doc=${encodeURIComponent(doc)}${hash}`;
+  history.replaceState({ doc: DOC, entry: curEntry }, '');
+  // 位置はここで戻す（ブラウザ任せだと、差し替わる前の本文に対して動かしてしまう）。F5 のときはブラウザに任せる
+  history.scrollRestoration = 'manual';
+  addEventListener('pagehide', () => { history.scrollRestoration = 'auto'; });
+  addEventListener('pageshow', () => { history.scrollRestoration = 'manual'; });
+  addEventListener('popstate', (e) => {
+    if (e.state?.doc == null) return;
+    showDoc(e.state.doc, { hash: location.hash, entry: e.state.entry });
+  });
+
+  // ツリー・本文・提案の「関連する箇所」のリンク。Ctrl+クリックなど、別に開く操作はブラウザに任せる
+  document.addEventListener('click', (e) => {
+    if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    const a = e.target.closest?.('a[href^="/?doc="]');
+    if (!a || a.target) return;
+    e.preventDefault();
+    const url = new URL(a.getAttribute('href'), location.origin);
+    showDoc(url.searchParams.get('doc'), { hash: url.hash });
+  }, true);
 
   /* ---------- 拡大表示 ----------
    * Mermaid の図と画像を大きく見る。図は SVG（ベクタ）なので何倍でも綺麗に伸びる。
@@ -1389,8 +1603,8 @@
     lbCanvas.replaceChildren();
     if (lbFocusBack?.focus) lbFocusBack.focus();
     lbFocusBack = null;
-    // 開いている間に MD が変わっていたら、ここで初めて読み直す
-    if (reloadPending) location.reload();
+    // 開いている間に MD が変わっていたら、ここで初めて差し替える
+    if (reloadPending) { reloadPending = false; refreshDoc(); }
   }
 
   /* 本文のクリックから開く。Mermaid の枠は後から作られるので、#doc に委譲しておく */
@@ -1502,7 +1716,14 @@
     apply();
   }
 
-  async function renderMermaid() {
+  let mermaidQueue = Promise.resolve();
+  /** 前のファイルの図を描いている途中かもしれないので、順番に並べる（mermaid は同時実行に弱い） */
+  function queueMermaid() {
+    const g = gen;
+    mermaidQueue = mermaidQueue.then(() => (g === gen ? renderMermaid(g) : null)).catch((e) => console.warn(e));
+  }
+
+  async function renderMermaid(g) {
     const targets = mermaidTargets();
     if (!targets.length) return;
 
@@ -1543,6 +1764,7 @@
 
     // mermaid は同時実行に弱いので 1 枚ずつ
     for (const [i, code] of targets.entries()) {
+      if (g !== gen) return; // 本文が差し替わった。残りは描かない
       const pre = code.closest('pre');
       if (!pre) continue;
       const text = code.textContent;
@@ -1572,30 +1794,41 @@
     if (!r.ok) alert((await r.json().catch(() => ({}))).error || '開けませんでした');
   }
 
-  // 画像・Office などには段落が無いので、段落・語句への指摘の案内は出さない
-  if ($('#doc .img-file')) $('.bar .hint').textContent = '画像への指摘：右の「＋ このファイル全体に指摘」';
-  if (IS_FOLDER) {
-    // 開いたフォルダ全体（仕様書 §13）
-    $('.bar .hint').textContent = 'フォルダ全体への指摘：右の「＋ このフォルダ全体に指摘」';
-    $('#doc-add').textContent = '＋ このフォルダ全体に指摘';
-    $('#doc-add').title = '特定のファイルではなく、このフォルダ全体への指摘を書く（資料の揃え方・足りない資料など）';
-  } else if ($('#doc .other-file')) {
-    // 表に無いファイル（「すべて表示」で出たもの）は指摘を書けない。エクスプローラーで場所を開くだけ
-    $('.bar .hint').textContent = 'このファイルには指摘を書けません';
-    $('#doc-add').hidden = true;
-    $('#reveal').addEventListener('click', async () => {
-      const r = await fetch('/api/reveal?doc=' + encodeURIComponent(DOC), { method: 'POST' });
-      if (!r.ok) alert((await r.json().catch(() => ({}))).error || '開けませんでした');
-    });
-  } else if ($('#doc .ext-file')) {
-    $('.bar .hint').textContent = 'Office などへの指摘：右の「＋ このファイル全体に指摘」';
-    $('#ext-open').addEventListener('click', () => openExternal(DOC));
+  /** 本文を出した（差し替えた）あとの組み立て */
+  function setupDoc() {
+    const hint = $('.bar .hint');
+    const add = $('#doc-add');
+    hint.textContent = defaults.hint;
+    add.textContent = IS_FOLDER ? '＋ このフォルダ全体に指摘' : defaults.add;
+    add.title = IS_FOLDER ? '特定のファイルではなく、このフォルダ全体への指摘を書く（資料の揃え方・足りない資料など）' : defaults.addTitle;
+    add.hidden = false;
+    // 画像・Office などには段落が無いので、段落・語句への指摘の案内は出さない
+    if ($('#doc .img-file')) hint.textContent = '画像への指摘：右の「＋ このファイル全体に指摘」';
+    if (IS_FOLDER) {
+      // 開いたフォルダ全体（仕様書 §13）
+      hint.textContent = 'フォルダ全体への指摘：右の「＋ このフォルダ全体に指摘」';
+    } else if ($('#doc .other-file')) {
+      // 表に無いファイル（「すべて表示」で出たもの）は指摘を書けない。エクスプローラーで場所を開くだけ
+      hint.textContent = 'このファイルには指摘を書けません';
+      add.hidden = true;
+      $('#reveal').addEventListener('click', async () => {
+        const r = await fetch('/api/reveal?doc=' + encodeURIComponent(DOC), { method: 'POST' });
+        if (!r.ok) alert((await r.json().catch(() => ({}))).error || '開けませんでした');
+      });
+    } else if ($('#doc .ext-file')) {
+      hint.textContent = 'Office などへの指摘：右の「＋ このファイル全体に指摘」';
+      $('#ext-open').addEventListener('click', () => openExternal(DOC));
+    }
+    wrapTables();
+    bindBlocks();
+    buildOutline();
+    queueMermaid(); // 図の描画は本文表示を待たせない（失敗してもレビューは動く）
   }
 
-  buildOutline();
+  setupDoc();
+  if (location.hash) settle(() => jumpToHash(location.hash, 'auto'));
   pull().catch(() => {}).then(reopenComposer);
-  setInterval(pull, 2500);
+  setInterval(() => pull().catch(() => {}), 2500);
   // アプリが変更を知ったときに呼ぶ（待たずに反映する）
   window.mdReviewPull = () => pull().catch(() => {});
-  renderMermaid(); // 図の描画は本文表示を待たせない（失敗してもレビューは動く）
 })();

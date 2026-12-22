@@ -20,6 +20,8 @@ window.fetch = async (input, init = {}) => {
   const url = new URL(typeof input === 'string' ? input : input.url, location.href);
   if (url.origin !== location.origin || !url.pathname.startsWith('/api/')) return realFetch(input, init);
   const [status, body] = await store.handle(url, (init.method || 'GET').toUpperCase(), init.body);
+  // 本文だけの差し替えでは、このローダーは動き直さない。いま開いているファイルをここで伝える
+  if (url.pathname === '/api/page' && status === 200 && body.doc != null) parentMdr.docShown(tab, body.doc);
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json; charset=utf-8' } });
 };
 

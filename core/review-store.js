@@ -716,6 +716,23 @@ export class ReviewStore {
 
     const rel = url.searchParams.get('doc');
 
+    // 本文だけの差し替え（仕様書 §8.1）。本文と指摘を1回で返し、画面が別々の版を組み合わせないようにする。
+    // 開けないファイル（消えたなど）なら、ページ全体を開くときと同じく既定のファイルを返す
+    if (url.pathname === '/api/page' && method === 'GET') {
+      const doc = (await this.canShow(rel)) ? rel : await this.defaultDoc();
+      if (doc == null) return [200, { doc: null }];
+      if (kindOf(doc) || doc === FOLDER) {
+        // 読めなければ今の内容で答え、次の確認でまた試す
+        try { await this.#refresh([doc]); } catch (e) { console.warn(`[確認失敗] ${doc} — ${errText(e)}`); }
+      }
+      const u = new URL(url);
+      u.pathname = '/api/state';
+      u.searchParams.set('doc', doc);
+      const [status, state] = await this.#handle(u, 'GET');
+      if (status !== 200) return [status, state];
+      return [200, { doc, title: this.#title(doc), html: await this.renderBody(doc), state }];
+    }
+
     // エクスプローラーで開く。ファイルはその場所を（ファイル自体は開かない。実行もしない）、フォルダは中を開く
     if (url.pathname === '/api/reveal' && method === 'POST') {
       if (!(await this.canShow(rel)) && !(await this.#isTreeDir(rel))) return [400, { error: 'doc を指定してください' }];
@@ -865,6 +882,11 @@ export class ReviewStore {
     return renderBody(d.blocks, rel, { marked: this.marked, known, mediaUrl: this.mediaUrl, docUrl: this.docUrl });
   }
 
+  /** 画面のタイトルに出す名前 */
+  #title(rel) {
+    return rel === FOLDER ? `${this.root.split(/[\\/]/).filter(Boolean).pop() || this.root}（フォルダ全体）` : rel.split('/').pop();
+  }
+
   /**
    * レビュー画面の HTML 全体を作る。
    * @param {{html:string, css:string, js:string}} tpl  templates の review.html / review.css / review.client.js
@@ -877,7 +899,7 @@ export class ReviewStore {
     // 置換値に $ が含まれると特殊記号として解釈されるので必ず関数で返す。同じ印が複数あるので replaceAll
     const fill = (s, k, v) => s.replaceAll(k, () => v);
     let html = tpl.html;
-    html = fill(html, '{{TITLE}}', esc(rel === FOLDER ? `${this.root.split(/[\\/]/).filter(Boolean).pop() || this.root}（フォルダ全体）` : rel.split('/').pop()));
+    html = fill(html, '{{TITLE}}', esc(this.#title(rel)));
     html = fill(html, '{{ROOT}}', esc(this.root));
     html = fill(html, '{{DOC}}', esc(rel));
     html = fill(html, '{{MERMAID}}', this.mermaid);

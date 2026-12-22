@@ -462,7 +462,7 @@ await listen('fs-changed', async ({ payload }) => {
   if (!payload.rels.length) return;
   const changed = await s.refresh(payload.rels);
   // 表示中のファイルが変わったら、すぐ状態を取りに行かせる（画面は 2.5 秒ごとにしか見に来ないので、待つと反映が遅れる）。
-  // 画面全体を読み直すかは画面の JS が決める: 本文が変わったときだけ読み直し、指摘だけならカードを描き直す
+  // 本文を差し替えるかは画面の JS が決める: 本文が変わったときだけ差し替え、指摘だけならカードを描き直す
   const t = tabs.find((x) => x.rust === payload.tab);
   const w = t?.frame?.contentWindow;
   if (!w || !changed.includes(t.doc)) return;
